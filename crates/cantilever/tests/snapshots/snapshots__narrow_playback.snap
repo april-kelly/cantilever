@@ -1,0 +1,24 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  1 Playback   2 Compare                           project: untitled
+ Capture: ● idle   filter: (none)                                      sort: ID
+┏ Messages (live state) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃  ID       Name        Tags           Count     Hz DLC Data                   ┃
+┃  0C9      ?                            500    100   8 0C 78 12 00 00 00 00 03┃
+┃  1A0      ?                            250   50.0   8 00 00 00 F9 00 FF 00 84┃
+┃  3E8      ?                             50   10.0   4 12 34 56 78            ┃
+┃  4B0      ?                             25   5.00   3 18 AA 55               ┃
+┃  0CF00400 ?                            250   50.0   8 F0 7D 7D 38 19 00 0F FF┃
+┃  18FEF100 ?                             50   9.97   8 F3 00 00 00 00 FF FF FF┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ Transport ───────────────────────────────────────────────────────────────────┐
+│ ⏸ PAUSED  x1    00:04.997 / 00:04.997  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━● │
+└──────────────────────────────────────────────────────────────────────────────┘
+ Space play/pause  ] faster  → seek  . step  v trace  t tag  n name

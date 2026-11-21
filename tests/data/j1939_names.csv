@@ -1,0 +1,8 @@
+pgn,name
+0xF004,Engine Controller 1
+0xFEF1,Cruise And Vehicle Speed
+0xFECA,Active Trouble Codes
+pgn,spn,name,start_bit,length,factor,offset,unit
+0xF004,190,Engine Speed,4.1,16,0.125,0,rpm
+0xF004,513,Actual Torque,3.1,8,1,-125,%
+0xFEF1,84,Vehicle Speed,2.1,16,0.00390625,0,km/h

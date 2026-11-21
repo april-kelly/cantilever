@@ -1,0 +1,28 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  1 Playback   2 Compare                                                                            project: untitled*
+┏ Message diff · 0x1A0 BrakeStatus · score 9 (presence 0 · rate 0.00 · dlc 0.00 · bits 0.36) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ ● brake  250 frames · 50.0 Hz · 250 payloads                    ● idle  250 frames · 50.0 Hz · 250 payloads                    ┃
+┃        7 6 5 4 3 2 1 0                                                 7 6 5 4 3 2 1 0                                         ┃
+┃  0     · · · · · · · ░ 00–01 ×2                                  0     · · · · · · · · 00                                      ┃
+┃  1     ░ ░ ░ ░ ░ ░ ░ ░ 00–B4 ×52                                 1     · · · · · · · · 00                                      ┃
+┃  2     · · · · · · · · 00                                        2     · · · · · · · · 00                                      ┃
+┃  3     ░ ░ ░ ░ ░ ░ ▒ █ 00–F9 ×250                                3     ░ ░ ░ ░ ░ ░ ▒ █ 00–F9 ×250                              ┃
+┃  4     · · · · · · · · 00                                        4     · · · · · · · · 00                                      ┃
+┃  5     · · · · · · · · FF                                        5     · · · · · · · · FF                                      ┃
+┃  6     · · · · · · · · 00                                        6     · · · · · · · · 00                                      ┃
+┃  7     █ ▒ ▒ █ █ ▓ ▒ ▓ 00–FD ×151                                7     █ ░ ▒ █ █ ▓ ▒ ▓ 00–FF ×250                              ┃
+┃ periods  ▆▄▃▄▅▅▄▆▄▅▄▅▇█▆▆▃▆█▆▄▅▅▅ 19.80–20.20 ms                periods  ▆▅▅▆▄▄▄▅▆█▄██▅▅▇██▄▅▄▄▇▄ 19.80–20.20 ms               ┃
+┃ PedalPos ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▂▃▃▄▅▅▆▇▇████████████████▁▁▁▁▁▁▁▁▁▁▁   PedalPos ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ┃
+┃ top payloads                                                    top payloads                                                   ┃
+┃      1× 00 00 00 00 00 FF 00 4B                                      1× 00 00 00 00 00 FF 00 4B                                ┃
+┃      1× 00 00 00 01 00 FF 00 D6                                      1× 00 00 00 01 00 FF 00 D6                                ┃
+┃      1× 00 00 00 02 00 FF 00 6C                                      1× 00 00 00 02 00 FF 00 6C                                ┃
+┃      1× 00 00 00 03 00 FF 00 F1                                      1× 00 00 00 03 00 FF 00 F1                                ┃
+┃      1× 00 00 00 04 00 FF 00 05                                      1× 00 00 00 04 00 FF 00 05                                ┃
+┃ cursor: byte 1 bit 7 · selected 8 bits as Intel 8|8 — S makes a signal, d a note, o flips byte order                           ┃
+┃ ░▒▓█ flip activity · underlined: differs between captures                                                                      ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ ←→↑↓ bit  v/V select  o byte order  S signal  d note  Esc back

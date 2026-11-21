@@ -1,0 +1,30 @@
+[package]
+name = "cantilever-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+cantilever-core = { path = "../crates/cantilever-core" }
+cantilever-dbc = { path = "../crates/cantilever-dbc" }
+
+# Not part of the main workspace: fuzzing needs a nightly toolchain.
+[workspace]
+
+[[bin]]
+name = "parse_log"
+path = "fuzz_targets/parse_log.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "import_dbc"
+path = "fuzz_targets/import_dbc.rs"
+test = false
+doc = false
+bench = false

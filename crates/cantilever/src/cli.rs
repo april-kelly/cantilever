@@ -1,0 +1,554 @@
+//! Command line: the interactive UI plus headless `summary`, `compare`
+//! and `export` commands.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Mutex;
+
+use cantilever_core::capture::{CaptureId, LoadOptions, load_capture};
+use cantilever_core::compare::{CompareBy, DiffWeights, RowKey, compare, to_csv};
+use cantilever_core::project::{DbcEncoding, ExportScope, Project, Protocol};
+use cantilever_core::{Capture, MessageKey};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use ratatui::crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture};
+use ratatui::crossterm::execute;
+use rayon::prelude::*;
+
+use crate::app::App;
+use crate::config::Config;
+use crate::popup::{Confirm, ConfirmAction, LineKind, Popup};
+use crate::theme::{ColourMode, Theme};
+use crate::util::{fmt_period, fmt_rate, fmt_time, parse_bitrate};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "cantilever",
+    version,
+    about = "Reverse-engineer CAN traffic from candump logs: replay, compare, annotate, export DBC",
+    args_conflicts_with_subcommands = true
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+
+    /// candump logs to open (plain, .gz or .zst)
+    files: Vec<PathBuf>,
+
+    /// Project file (*.cantilever.toml) to open
+    #[arg(short, long, value_name = "FILE")]
+    project: Option<PathBuf>,
+
+    /// Open multi-interface logs as one capture per interface
+    #[arg(long)]
+    split_iface: bool,
+
+    /// Only load frames from this interface
+    #[arg(long, value_name = "NAME")]
+    iface: Option<String>,
+
+    /// Bus bitrate for load estimates: `500k`, or `can0.log=250k` per capture
+    #[arg(long, value_name = "[CAPTURE=]RATE")]
+    bitrate: Vec<String>,
+
+    /// Treat 29-bit IDs as J1939
+    #[arg(long)]
+    j1939: bool,
+
+    /// CSV of J1939 PGN/SPN names
+    #[arg(long, value_name = "CSV")]
+    names: Option<PathBuf>,
+
+    /// Initial filter expression
+    #[arg(long, value_name = "EXPR")]
+    filter: Option<String>,
+
+    #[command(flatten)]
+    common: Common,
+}
+
+#[derive(Args, Debug, Clone)]
+struct Common {
+    /// Config file (default: ~/.config/cantilever/config.toml)
+    #[arg(long, value_name = "FILE", global = true)]
+    config: Option<PathBuf>,
+
+    /// Ignore the config file
+    #[arg(long, global = true)]
+    no_config: bool,
+
+    /// Write a debug log to this file
+    #[arg(long, value_name = "FILE", global = true)]
+    log_file: Option<PathBuf>,
+
+    /// Cache parsed captures in .cantilever-cache/
+    #[arg(long, global = true)]
+    cache: bool,
+
+    /// Colours: auto, truecolor, 256 or mono
+    #[arg(long, value_name = "MODE", global = true)]
+    theme: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum ByArg {
+    Id,
+    Pgn,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum EncodingArg {
+    Auto,
+    Utf8,
+    Cp1252,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Print per-ID statistics of one or more logs
+    Summary {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Project whose message names should be shown
+        #[arg(short, long, value_name = "FILE")]
+        project: Option<PathBuf>,
+        /// Only frames from this interface
+        #[arg(long, value_name = "NAME")]
+        iface: Option<String>,
+    },
+    /// Compare logs: which IDs exist where and how they differ
+    Compare {
+        #[arg(required = true, num_args = 2..)]
+        files: Vec<PathBuf>,
+        /// Reference capture (1-based position)
+        #[arg(long, default_value_t = 1)]
+        reference: usize,
+        /// Match rows by full ID or by J1939 PGN
+        #[arg(long, value_enum, default_value_t = ByArg::Id)]
+        by: ByArg,
+        /// Write CSV instead of a table
+        #[arg(long)]
+        csv: bool,
+        /// Include rows that do not differ
+        #[arg(long)]
+        all: bool,
+        /// Project whose message names should be shown
+        #[arg(short, long, value_name = "FILE")]
+        project: Option<PathBuf>,
+    },
+    /// Export a project's annotations as DBC
+    Export {
+        #[arg(short, long, value_name = "FILE")]
+        project: PathBuf,
+        /// Output file (default: the project's export setting)
+        #[arg(short, long, value_name = "FILE")]
+        out: Option<PathBuf>,
+        /// Include messages and signals marked as guesses
+        #[arg(long)]
+        include_guesses: bool,
+        /// Include observed but unannotated messages as stubs
+        #[arg(long)]
+        include_stubs: bool,
+        /// Emit GenMsgCycleTime from observed periods
+        #[arg(long)]
+        cycle_times: bool,
+        /// Only messages with this tag
+        #[arg(long, value_name = "TAG")]
+        tag: Option<String>,
+        #[arg(long, value_enum)]
+        encoding: Option<EncodingArg>,
+        /// Do not read the capture files (lengths come from the project)
+        #[arg(long)]
+        no_captures: bool,
+    },
+}
+
+fn load_config(common: &Common) -> Result<Config, String> {
+    let mut config = if common.no_config { Config::default() } else { Config::load(common.config.as_deref())? };
+    if common.cache {
+        config.cache = true;
+    }
+    if let Some(t) = &common.theme {
+        config.theme = match t.as_str() {
+            "auto" => None,
+            "truecolor" | "truecolour" => Some(ColourMode::TrueColour),
+            "256" => Some(ColourMode::Indexed),
+            "mono" => Some(ColourMode::Mono),
+            other => return Err(format!("unknown theme `{other}` (auto, truecolor, 256, mono)")),
+        };
+    }
+    Ok(config)
+}
+
+fn init_logging(path: Option<&Path>) -> Result<(), String> {
+    let Some(path) = path else { return Ok(()) };
+    let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    tracing_subscriber::fmt()
+        .with_writer(Mutex::new(file))
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .try_init()
+        .map_err(|e| e.to_string())
+}
+
+/// Entry point of the binary.
+pub fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let result = match &cli.command {
+        Some(Command::Summary { files, project, iface }) => summary(files, project.as_deref(), iface.clone()),
+        Some(Command::Compare { files, reference, by, csv, all, project }) => {
+            compare_cmd(files, *reference, *by, *csv, *all, project.as_deref())
+        }
+        Some(Command::Export { .. }) => export_cmd(&cli),
+        None => run_tui(&cli),
+    };
+    match result {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("cantilever: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn load_all(files: &[PathBuf], iface: Option<String>) -> Result<Vec<Capture>, String> {
+    let opts = LoadOptions { iface_filter: iface, ..Default::default() };
+    files
+        .par_iter()
+        .enumerate()
+        .map(|(i, f)| load_capture(f, CaptureId(i as u32), &opts, None).map_err(|e| e.to_string()))
+        .collect()
+}
+
+fn load_names(project: Option<&Path>) -> Result<Option<Project>, String> {
+    project.map(|p| Project::load(p).map_err(|e| e.to_string())).transpose()
+}
+
+fn id_column(key: MessageKey) -> String {
+    format!("{}{}", key.id_hex(), if key.fd { " FD" } else { "" })
+}
+
+fn summary(files: &[PathBuf], project: Option<&Path>, iface: Option<String>) -> Result<ExitCode, String> {
+    let project = load_names(project)?;
+    let captures = load_all(files, iface)?;
+    let mut out = std::io::stdout().lock();
+    let mut w = |s: String| writeln!(out, "{s}").map_err(|e| e.to_string());
+    for (i, cap) in captures.iter().enumerate() {
+        if i > 0 {
+            w(String::new())?;
+        }
+        w(format!(
+            "{}: {} frames ({} data, {} remote, {} error), {} IDs, {}, interfaces {}, {} malformed lines",
+            cap.path.display(),
+            cap.frames.len(),
+            cap.data_frames,
+            cap.remote_frames,
+            cap.error_frames,
+            cap.key_count(),
+            fmt_time(cap.duration_us),
+            cap.interfaces.join(","),
+            cap.parse_error_count
+        ))?;
+        for e in cap.parse_errors.iter().take(5) {
+            w(format!("  {e}"))?;
+        }
+        w(format!(
+            "  {:<11} {:<24} {:>9} {:>8} {:>11} {:>11} {:>5} {:>8} {:>5}",
+            "ID", "Name", "Count", "Hz", "Period", "Jitter", "DLC", "Payloads", "Bits"
+        ))?;
+        for &key in cap.keys() {
+            let Some(s) = cap.stats(key) else { continue };
+            let name = project.as_ref().and_then(|p| p.name(key)).unwrap_or("");
+            let dlcs: Vec<String> = s.dlcs.iter().map(|d| d.to_string()).collect();
+            w(format!(
+                "  {:<11} {:<24} {:>9} {:>8} {:>11} {:>11} {:>5} {:>8} {:>5}",
+                id_column(key),
+                name,
+                s.count,
+                fmt_rate(s.rate_hz()),
+                if s.count > 1 { fmt_period(s.period_mean_us) } else { "-".into() },
+                if s.count > 1 { fmt_period(s.period_stddev_us) } else { "-".into() },
+                dlcs.join("/"),
+                s.unique_payloads,
+                s.changing_bits.count()
+            ))?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn compare_cmd(
+    files: &[PathBuf],
+    reference: usize,
+    by: ByArg,
+    csv: bool,
+    all: bool,
+    project: Option<&Path>,
+) -> Result<ExitCode, String> {
+    if reference == 0 || reference > files.len() {
+        return Err(format!("--reference must be between 1 and {}", files.len()));
+    }
+    let project = load_names(project)?;
+    let captures = load_all(files, None)?;
+    let refs: Vec<&Capture> = captures.iter().collect();
+    let by = match by {
+        ByArg::Id => CompareBy::Id,
+        ByArg::Pgn => CompareBy::Pgn,
+    };
+    let table = compare(&refs, reference - 1, by, &DiffWeights::default());
+    // Scores that round to zero (a frame more or less) are not differences.
+    let mut rows: Vec<_> = table.rows.iter().filter(|r| all || r.score >= 0.5).collect();
+    rows.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.key.cmp(&b.key)));
+    let labels: Vec<String> = captures.iter().map(|c| c.label.clone()).collect();
+    let name_of = |row: &cantilever_core::compare::CompareRow| -> String {
+        project.as_ref().and_then(|p| row.keys.iter().find_map(|k| p.name(*k))).unwrap_or("").to_string()
+    };
+    let mut out = std::io::stdout().lock();
+    if csv {
+        let text = to_csv(rows.iter().copied(), &labels, table.reference, |r| (name_of(r), String::new()));
+        out.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut w = |s: String| writeln!(out, "{s}").map_err(|e| e.to_string());
+    for (i, cap) in captures.iter().enumerate() {
+        w(format!(
+            "{} {}: {} frames, {} IDs, {}, only here: {}{}",
+            i + 1,
+            cap.label,
+            cap.frames.len(),
+            cap.key_count(),
+            fmt_time(cap.duration_us),
+            table.presence.unique[i],
+            if i == table.reference { "  (reference)" } else { "" }
+        ))?;
+    }
+    w(format!(
+        "in all: {} · in some: {} · showing {} of {} rows{}",
+        table.presence.in_all,
+        table.presence.in_some,
+        rows.len(),
+        table.rows.len(),
+        if all { "" } else { " (differences only; --all shows everything)" }
+    ))?;
+    let mut header = format!("{:<11} {:<20} {:>5}", "ID", "Name", "Diff");
+    for l in &labels {
+        header.push_str(&format!("  {:>18}", format!("{l} n/Hz/bits")));
+    }
+    w(header)?;
+    for row in rows {
+        let id = match row.key {
+            RowKey::Message(k) => id_column(k),
+            RowKey::Pgn(p) => format!("PGN {p:05X}"),
+        };
+        let mut line = format!("{:<11} {:<20} {:>5.0}", id, name_of(row), row.score);
+        for cell in &row.cells {
+            let text = match cell {
+                Some(c) => format!("{}/{}/{}", c.count, fmt_rate(c.rate_hz), c.changing_bits.count()),
+                None => "absent".to_string(),
+            };
+            line.push_str(&format!("  {text:>18}"));
+        }
+        w(line)?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn export_cmd(cli: &Cli) -> Result<ExitCode, String> {
+    let Some(Command::Export { project, out, include_guesses, include_stubs, cycle_times, tag, encoding, no_captures }) =
+        &cli.command
+    else {
+        unreachable!()
+    };
+    let mut app = App::new(Config { autosave_secs: 0, ..Config::default() });
+    if *no_captures {
+        let project = Project::load(project).map_err(|e| e.to_string())?;
+        app.project = project;
+    } else {
+        app.open_project(project).map_err(|e| e.to_string())?;
+        app.wait_for_loads();
+        for (i, slot) in app.slots.iter().enumerate() {
+            if let crate::app::SlotState::Failed { error, .. } = &slot.state {
+                eprintln!("warning: capture {} not loaded: {error}", app.label(i));
+            }
+        }
+    }
+    let s = &mut app.project.dbc_settings;
+    s.include_guesses |= *include_guesses;
+    s.include_stubs |= *include_stubs;
+    s.emit_cycle_time |= *cycle_times;
+    if let Some(t) = tag {
+        s.scope = ExportScope::Tagged(t.clone());
+    }
+    if let Some(e) = encoding {
+        s.encoding = match e {
+            EncodingArg::Auto => DbcEncoding::Auto,
+            EncodingArg::Utf8 => DbcEncoding::Utf8,
+            EncodingArg::Cp1252 => DbcEncoding::Cp1252,
+        };
+    }
+    let path = out.clone().or_else(|| s.output.clone()).ok_or("no output file: pass --out <FILE>")?;
+    match app.run_export() {
+        Err(report) => {
+            for issue in &report.issues {
+                eprintln!("{issue}");
+            }
+            eprintln!("cantilever: export failed, nothing written");
+            Ok(ExitCode::FAILURE)
+        }
+        Ok(exported) => {
+            for issue in &exported.report.issues {
+                eprintln!("{issue}");
+            }
+            for r in &exported.report.renames {
+                eprintln!("note: {} `{}` written as `{}`", r.what, r.from, r.to);
+            }
+            cantilever_core::project::write_atomic(&path, &exported.bytes)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            println!("{}: {} ({})", path.display(), exported.report.summary(), exported.report.encoding);
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn run_tui(cli: &Cli) -> Result<ExitCode, String> {
+    let config = load_config(&cli.common)?;
+    init_logging(cli.common.log_file.as_deref())?;
+    let mut app = App::new(config);
+    if let Some(theme) = app.config.theme {
+        app.theme = Theme::new(theme);
+    }
+    if let Some(p) = &cli.project {
+        if p.exists() {
+            app.open_project(p).map_err(|e| e.to_string())?;
+        } else {
+            // A new project: remember where to save it.
+            app.project_path = Some(std::path::absolute(p).unwrap_or_else(|_| p.clone()));
+        }
+    }
+    for f in &cli.files {
+        if !f.is_file() {
+            return Err(format!("{}: no such file", f.display()));
+        }
+    }
+    app.split_on_load = cli.split_iface;
+    for f in &cli.files {
+        app.add_capture_path(f, cli.iface.clone());
+    }
+    for spec in &cli.bitrate {
+        let (target, rate) = match spec.split_once('=') {
+            Some((t, r)) => (Some(t), r),
+            None => (None, spec.as_str()),
+        };
+        let rate = parse_bitrate(rate).ok_or_else(|| format!("--bitrate {spec}: `{rate}` is not a bitrate"))?;
+        let mut hit = false;
+        for c in &mut app.project.captures {
+            let file = c.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if target.is_none_or(|t| t == c.label || t == file) {
+                c.bitrate = Some(rate);
+                hit = true;
+            }
+        }
+        if !hit {
+            return Err(format!("--bitrate {spec}: no capture named `{}`", target.unwrap_or("")));
+        }
+    }
+    if cli.j1939 {
+        app.project.protocol = Protocol::J1939;
+        app.playback.j1939_columns = true;
+    }
+    if let Some(n) = &cli.names {
+        app.load_names(n)?;
+    }
+    if let Some(f) = &cli.filter {
+        app.set_filter(f).map_err(|e| format!("--filter: {e}"))?;
+    }
+    // Opening files is not an edit the user needs to be asked about on quit.
+    if cli.project.is_none() || cli.files.is_empty() {
+        app.dirty = false;
+    }
+    app.status = None;
+    if let Some(auto) = app.pending_recovery() {
+        app.popups.push(Popup::Confirm(Confirm {
+            title: "Recover unsaved work?".into(),
+            lines: vec![
+                (
+                    LineKind::Normal,
+                    format!("An autosave exists that is newer than the saved project: {}", auto.display()),
+                ),
+                (LineKind::Dim, "Recovering loads it; you can still decide not to save.".into()),
+            ],
+            options: vec![
+                ('r', "recover".into(), ConfirmAction::RecoverAutosave),
+                ('d', "delete the autosave".into(), ConfirmAction::DiscardAutosave),
+            ],
+            scroll: 0,
+        }));
+    }
+
+    let mut terminal = ratatui::try_init().map_err(|e| format!("cannot set up the terminal: {e}"))?;
+    let mouse = app.config.mouse;
+    let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    if mouse {
+        let _ = execute!(std::io::stdout(), EnableMouseCapture);
+    }
+    let result = crate::run(&mut terminal, &mut app);
+    if mouse {
+        let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    }
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
+    ratatui::restore();
+    // Files still being written when the user quit are completed, not abandoned.
+    if app.is_writing() {
+        eprintln!("cantilever: finishing a file export…");
+    }
+    let mut failed = false;
+    for report in app.finish_writers() {
+        match report {
+            Ok(text) => eprintln!("cantilever: {text}"),
+            Err(text) => {
+                eprintln!("cantilever: {text}");
+                failed = true;
+            }
+        }
+    }
+    result.map_err(|e| e.to_string())?;
+    Ok(if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn parses_the_documented_invocations() {
+        let cli = Cli::try_parse_from(["cantilever", "a.log", "b.log.gz", "--bitrate", "a.log=250k", "--split-iface"])
+            .unwrap();
+        assert_eq!(cli.files.len(), 2);
+        assert!(cli.split_iface && cli.command.is_none());
+        let cli = Cli::try_parse_from(["cantilever", "--project", "analysis.cantilever.toml"]).unwrap();
+        assert_eq!(cli.project.as_deref(), Some(Path::new("analysis.cantilever.toml")));
+        let cli = Cli::try_parse_from([
+            "cantilever",
+            "export",
+            "--project",
+            "p.cantilever.toml",
+            "--out",
+            "car.dbc",
+            "--include-guesses",
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Some(Command::Export { include_guesses: true, .. })));
+        let cli = Cli::try_parse_from(["cantilever", "summary", "a.log"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Summary { .. })));
+        let cli = Cli::try_parse_from(["cantilever", "compare", "a.log", "b.log", "--by", "pgn", "--csv"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Compare { csv: true, by: ByArg::Pgn, .. })));
+        assert!(Cli::try_parse_from(["cantilever", "compare", "only-one.log"]).is_err());
+        assert!(Cli::try_parse_from(["cantilever", "export"]).is_err());
+    }
+}

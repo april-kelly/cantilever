@@ -1,0 +1,38 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  1 Playback   2 Compare                                                                  project: untitled*
+ Capture: ● ┏ Help ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓───────────┐
+┌ Messages (┃ Playback view                                                                                ┃           │
+│  ID       ┃ 0                          Stop and rewind                                                   ┃           │
+│  0C9      ┃ ]                          Faster                                                            ┃ABS        │
+│  1A0      ┃ [                          Slower                                                            ┃           │
+│  2F0      ┃ =                          Back to 1x                                                        ┃s pressed. │
+│  3E8      ┃ ←                          Seek 1 s back                                                     ┃           │
+│  0CF00400 ┃ →                          Seek 1 s forward                                                  ┃           │
+│  18FEF100 ┃ Shift-←                    Seek 10 s back                                                    ┃           │
+│           ┃ Shift-→                    Seek 10 s forward                                                 ┃ DLC 8     │
+│           ┃ Home                       Seek to the start                                                 ┃µs         │
+│           ┃ End                        Seek to the end                                                   ┃ change    │
+│           ┃ g                          Go to a time                                                      ┃           │
+│           ┃ ,                          Step one frame back                                               ┃ DLC 8     │
+│           ┃ .                          Step one frame forward                                            ┃µs         │
+│           ┃ <                          Step to the previous frame of this ID                             ┃ change    │
+│           ┃ >                          Step to the next frame of this ID                                 ┃           │
+│           ┃ m                          Bookmark the playhead                                             ┃           │
+│           ┃ '                          Jump to the next bookmark                                         ┃           │
+│           ┃ "                          Jump to the previous bookmark                                     ┃           │
+│           ┃ l                          Toggle looping                                                    ┃           │
+│           ┃ v                          Switch between Monitor and Trace                                  ┃           │
+│           ┃ f                          Follow the playhead again (Trace)                                 ┃           │
+│           ┃ s                          Cycle the sort column                                             ┃           │
+│           ┃ r                          Reverse the sort order                                            ┃olling     │
+│           ┃ x                          Hide IDs whose payload never changes                              ┃           │
+│           ┃ b                          Show payload bytes in binary                                      ┃           │
+│           ┃ c                          Cycle Single / Stacked / Merged                                   ┃           │
+└───────────┃ A                          Mark this moment to align captures on                             ┃           │
+┌ Transport ┃ z                          Fold or unfold a PGN group                                        ┃           │
+│ ⏸ PAUSED  ┃ ↑↓ PgUp PgDn scroll · Esc close                                                              ┃           │
+└───────────┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛───────────┘
+ Space play/pause  ] faster  → seek  . step  v trace  t tag  n name  d describe  B bits  / filter  ? help

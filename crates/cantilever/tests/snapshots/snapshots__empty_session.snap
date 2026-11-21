@@ -1,0 +1,20 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  1 Playback   2 Compare                                               project: untitled
+ Capture: (none)   filter: (none)                          sort: ID ┌ Inspector ───────────────────┐
+┏ Messages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│ Select a message to see and  │
+┃                                                                  ┃│ edit what is known about it. │
+┃  No capture open.                                                ┃│                              │
+┃                                                                  ┃│                              │
+┃  o  open a candump log (also .gz / .zst)                         ┃│                              │
+┃  :project <file>  open a saved project                           ┃│                              │
+┃  ?  all keys                                                     ┃│                              │
+┃                                                                  ┃│                              │
+┃                                                                  ┃│                              │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│                              │
+┌ Transport ───────────────────────────────────────────────────────┐│                              │
+│ ■ STOPPED x1    00:00.000 / 00:00.000  ●──────────────────────── ││                              │
+└──────────────────────────────────────────────────────────────────┘└──────────────────────────────┘
+ Space play/pause  ] faster  → seek  . step  v trace  t tag  n name  d describe  B bits  / filter

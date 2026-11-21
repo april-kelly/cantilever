@@ -1,0 +1,38 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  1 Playback   2 Compare                                                                  project: untitled*
+ Capture: ● brake ▾ Single   filter: (none)                              sort: ID ┌ Inspector ─────────────────────────┐
+┌ Messages (live state) · brake ─────────────────────────────────────────────────┐│ 0x1A0 BrakeStatus                  │
+│  ID       Name           Count     Hz DLC Data                    Decoded      ││ tags: brake                        │
+│  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C              ││ confidence: Likely  tx: ABS        │
+│  1A0      BrakeStatus      150   49.9   8 01 B4 00 95 00 FF 00 4C PedalPos=90 %││                                    │
+│  2F0      ?                 60   20.0   2 80 03                                ││ Changes when the pedal is pressed. │
+│  3E8      ?                 30   10.0   4 12 34 56 78                          ││ Byte 3 unknown.                    │
+│  0CF00400 ?                150   50.1   8 F0 7D 7F 08 19 00 0F FF              ││                                    │
+│  18FEF100 ?                 30   10.0   8 F3 68 1E 00 C0 FF FF FF              ││ ● brake                            │
+│                                                                                ││   250 frames · 50.0 Hz · DLC 8     │
+│                                                                                ││   period 20.01 ms ± 112 µs         │
+│                                                                                ││   250 payloads · 25 bits change    │
+│                                                                                ││ ● idle                             │
+│                ┏ Captures ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ Hz · DLC 8     │
+│                ┃ [x] ● brake                 1202 frames · 6 IDs · 00:04.998                        ┃ 110 µs         │
+│                ┃ [x] ● idle                  1125 frames · 6 IDs · 00:04.997                        ┃ bits change    │
+│                ┃ Enter show · Space in/out of Stacked+Merged · a add · e settings · r reload · R    ┃                │
+│                ┃ relocate · s split ifaces · * reference · i info · d remove                        ┃                │
+│                ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                │
+│                                                                                ││     = 90 %                         │
+│                                                                                ││   Pressed 0|1@1+                   │
+│                                                                                ││     = Pressed                      │
+│                                                                                ││                                    │
+│                                                                                ││ Notes                              │
+│                                                                                ││   byte 3: looks like a rolling     │
+│                                                                                ││     counter                        │
+│                                                                                ││                                    │
+│                                                                                ││                                    │
+└────────────────────────────────────────────────────────────────────────────────┘│                                    │
+┌ Transport ─────────────────────────────────────────────────────────────────────┐│                                    │
+│ ⏸ PAUSED  x1    00:03.000 / 00:04.998  ━━━━━━━━━━━━━━━━━━━━━━━●─────────────── ││                                    │
+└────────────────────────────────────────────────────────────────────────────────┘└────────────────────────────────────┘
+ Space play/pause  ] faster  → seek  . step  v trace  t tag  n name  d describe  B bits  / filter  ? help

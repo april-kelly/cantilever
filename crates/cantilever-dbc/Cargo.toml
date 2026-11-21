@@ -1,0 +1,15 @@
+[package]
+name = "cantilever-dbc"
+description = "DBC export, import and validation for cantilever projects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cantilever-core.workspace = true
+can-dbc.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

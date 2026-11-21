@@ -1,0 +1,126 @@
+VERSION ""
+
+
+NS_ : 
+	NS_DESC_
+	CM_
+	BA_DEF_
+	BA_
+	VAL_
+	CAT_DEF_
+	CAT_
+	FILTER
+	BA_DEF_DEF_
+	EV_DATA_
+	ENVVAR_DATA_
+	SGTYPE_
+	SGTYPE_VAL_
+	BA_DEF_SGTYPE_
+	BA_SGTYPE_
+	SIG_TYPE_REF_
+	VAL_TABLE_
+	SIG_GROUP_
+	SIG_VALTYPE_
+	SIGTYPE_VALTYPE_
+	BO_TX_BU_
+	BA_DEF_REL_
+	BA_REL_
+	BA_DEF_DEF_REL_
+	BU_SG_REL_
+	BU_EV_REL_
+	BU_BO_REL_
+	SG_MUL_VAL_
+
+BS_:
+
+BU_: ABS ECM Dash
+
+
+BO_ 201 EngineData: 8 ECM
+ SG_ Mode M : 0|4@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ Rpm m0 : 15|16@0+ (0.125,0) [0|0] "rpm" Vector__XXX
+ SG_ Torque m1 : 8|16@1- (1,0) [0|0] "" Vector__XXX
+
+BO_ 291 FdBlob: 64 Vector__XXX
+ SG_ Tail : 504|8@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ Wide : 71|64@0+ (1,0) [0|0] "" Vector__XXX
+
+BO_ 416 BrakeStatus: 8 ABS
+ SG_ PedalPos : 8|8@1+ (0.4,0) [0|100] "%" ECM,Dash
+ SG_ Pressure : 19|12@0+ (0.25,-10) [0|0] "bar" Vector__XXX
+ SG_ State : 0|2@1+ (1,0) [0|0] "" Vector__XXX
+ SG_ Temp : 32|8@1- (1,-40) [-40|215] "°C" Vector__XXX
+
+BO_ 1000 MSG_3E8: 2 Vector__XXX
+
+BO_ 2566844672 CCVS: 8 Vector__XXX
+ SG_ WheelBasedSpeed : 8|16@1+ (0.00390625,0) [0|250.996] "km/h" Vector__XXX
+
+CM_ BU_ ABS "Brake controller";
+CM_ BO_ 416 "Changes when the pedal is pressed.
+Byte 3 \"unknown\".
+[byte 3] looks like a rolling counter
+[bits 44-47] status nibble?";
+CM_ SG_ 416 PedalPos "Pedal travel";
+CM_ BO_ 2566844672 "Cruise control / vehicle speed";
+BA_DEF_  "BusType" STRING ;
+BA_DEF_  "ProtocolType" STRING ;
+BA_DEF_ BU_  "NmStationAddress" INT 0 255;
+BA_DEF_ BU_  "NmJ1939AAC" INT 0 1;
+BA_DEF_ BU_  "NmJ1939IndustryGroup" INT 0 7;
+BA_DEF_ BU_  "NmJ1939System" INT 0 127;
+BA_DEF_ BU_  "NmJ1939SystemInstance" INT 0 15;
+BA_DEF_ BU_  "NmJ1939Function" INT 0 255;
+BA_DEF_ BU_  "NmJ1939FunctionInstance" INT 0 31;
+BA_DEF_ BU_  "NmJ1939ECUInstance" INT 0 7;
+BA_DEF_ BU_  "NmJ1939ManufacturerCode" INT 0 2047;
+BA_DEF_ BU_  "NmJ1939IdentityNumber" INT 0 2097151;
+BA_DEF_ BO_  "VFrameFormat" ENUM  "StandardCAN","ExtendedCAN","reserved","J1939PG","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","reserved","StandardCAN_FD","ExtendedCAN_FD";
+BA_DEF_ BO_  "CantileverTags" STRING ;
+BA_DEF_ BO_  "CantileverConfidence" ENUM  "Unknown","Guess","Likely","Confirmed";
+BA_DEF_ SG_  "CantileverSigTags" STRING ;
+BA_DEF_ SG_  "CantileverSigConfidence" ENUM  "Unknown","Guess","Likely","Confirmed";
+BA_DEF_ SG_  "SPN" INT 0 524287;
+BA_DEF_DEF_  "BusType" "CAN";
+BA_DEF_DEF_  "ProtocolType" "";
+BA_DEF_DEF_  "NmStationAddress" 254;
+BA_DEF_DEF_  "NmJ1939AAC" 0;
+BA_DEF_DEF_  "NmJ1939IndustryGroup" 0;
+BA_DEF_DEF_  "NmJ1939System" 0;
+BA_DEF_DEF_  "NmJ1939SystemInstance" 0;
+BA_DEF_DEF_  "NmJ1939Function" 0;
+BA_DEF_DEF_  "NmJ1939FunctionInstance" 0;
+BA_DEF_DEF_  "NmJ1939ECUInstance" 0;
+BA_DEF_DEF_  "NmJ1939ManufacturerCode" 0;
+BA_DEF_DEF_  "NmJ1939IdentityNumber" 0;
+BA_DEF_DEF_  "VFrameFormat" "StandardCAN";
+BA_DEF_DEF_  "CantileverTags" "";
+BA_DEF_DEF_  "CantileverConfidence" "Unknown";
+BA_DEF_DEF_  "CantileverSigTags" "";
+BA_DEF_DEF_  "CantileverSigConfidence" "Unknown";
+BA_DEF_DEF_  "SPN" 0;
+BA_ "BusType" "CAN FD";
+BA_ "ProtocolType" "J1939";
+BA_ "NmStationAddress" BU_ ABS 11;
+BA_ "NmJ1939AAC" BU_ ABS 1;
+BA_ "NmJ1939IndustryGroup" BU_ ABS 0;
+BA_ "NmJ1939System" BU_ ABS 9;
+BA_ "NmJ1939SystemInstance" BU_ ABS 0;
+BA_ "NmJ1939Function" BU_ ABS 3;
+BA_ "NmJ1939FunctionInstance" BU_ ABS 0;
+BA_ "NmJ1939ECUInstance" BU_ ABS 4;
+BA_ "NmJ1939ManufacturerCode" BU_ ABS 43;
+BA_ "NmJ1939IdentityNumber" BU_ ABS 1929;
+BA_ "NmStationAddress" BU_ ECM 0;
+BA_ "CantileverTags" BO_ 201 "engine";
+BA_ "VFrameFormat" BO_ 291 14;
+BA_ "CantileverTags" BO_ 416 "brake";
+BA_ "CantileverConfidence" BO_ 416 2;
+BA_ "CantileverTags" BO_ 1000 "todo";
+BA_ "VFrameFormat" BO_ 2566844672 3;
+BA_ "CantileverConfidence" BO_ 2566844672 3;
+BA_ "CantileverSigTags" SG_ 416 PedalPos "todo";
+BA_ "CantileverSigConfidence" SG_ 416 PedalPos 1;
+BA_ "CantileverSigConfidence" SG_ 416 State 3;
+BA_ "SPN" SG_ 2566844672 WheelBasedSpeed 84;
+VAL_ 416 State 3 "Fault" 1 "On" 0 "Off" ;

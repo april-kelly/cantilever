@@ -1,0 +1,34 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  1 Playback   2 Compare                                                                  project: untitled*
+ Capture: ● brake ▾ Single   filter: (none)                              sort: ID ┌ Inspector ─────────────────────────┐
+┌ Messages (live state) · brake ─────────────────────────────────────────────────┐│ 0x1A0 BrakeStatus                  │
+│  ID       Name           Count     Hz DLC Data                    Decoded      ││ tags: brake                        │
+│  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C              ││ confidence: Likely  tx: ABS        │
+│  1A0    ┏ Bits · 0x1A0 BrakeStatus · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓         │
+│  2F0    ┃        7 6 5 4 3 2 1 0   Signals                                                                 ┃pressed. │
+│  3E8    ┃  0 01  0 0 0 0 0 0 0 1   ▸ PedalPos 8|8@1+ = 90 %                                                ┃         │
+│  0CF0040┃  1 B4  1 0 1 1 0 1 0 0     Pressed 0|1@1+ = Pressed                                              ┃         │
+│  18FEF10┃  2 00  0 0 0 0 0 0 0 0   Notes                                                                   ┃         │
+│         ┃  3 95  1 0 0 1 0 1 0 1     byte 3: looks like a rolling counter                                  ┃LC 8     │
+│         ┃  4 00  0 0 0 0 0 0 0 0                                                                           ┃         │
+│         ┃  5 FF  1 1 1 1 1 1 1 1   Suggestions (Tab next · a accept)                                       ┃hange    │
+│         ┃  6 00  0 0 0 0 0 0 0 0   ▸ byte 7 looks like a checksum                                          ┃         │
+│         ┃  7 4C  0 1 0 0 1 1 0 0     byte 2 is constant 0x00                                               ┃LC 8     │
+│         ┃                            bytes 4-6 are constant 00 FF 00                                       ┃         │
+│         ┃                                                                                                  ┃hange    │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃ selection: 4 bits · Intel 10|4 · raw 13 (0xD)                                                    ┃         │
+│         ┃ ←→↑↓ move · v bits · V bytes · o byte order · S signal · d note · x delete · c capture           ┃         │
+│         ┃ dim bits never change · Space play · , . step · u undo · Esc close                               ┃         │
+│         ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛         │
+└────────────────────────────────────────────────────────────────────────────────┘│   byte 3: looks like a rolling     │
+┌ Transport ─────────────────────────────────────────────────────────────────────┐│     counter                        │
+│ ⏸ PAUSED  x1    00:03.000 / 00:04.998  ━━━━━━━━━━━━━━━━━━━━━━━●─────────────── ││                                    │
+└────────────────────────────────────────────────────────────────────────────────┘└────────────────────────────────────┘
+ Space play/pause  ] faster  → seek  . step  v trace  t tag  n name  d describe  B bits  / filter  ? help
