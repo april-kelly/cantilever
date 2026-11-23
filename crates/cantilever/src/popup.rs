@@ -43,7 +43,16 @@ pub enum ConfirmAction {
     SaveAndQuit,
     RecoverAutosave,
     DiscardAutosave,
-    WriteExport { path: PathBuf, bytes: Vec<u8>, summary: String },
+    /// Replace the session, unsaved changes included, with `project`, then open `files`.
+    OpenProject {
+        project: PathBuf,
+        files: Vec<PathBuf>,
+    },
+    WriteExport {
+        path: PathBuf,
+        bytes: Vec<u8>,
+        summary: String,
+    },
     RemoveCapture(u64),
     DeleteTag(String),
     DeleteNode(String),

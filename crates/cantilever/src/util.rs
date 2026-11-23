@@ -223,6 +223,11 @@ pub fn is_dbc(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dbc"))
 }
 
+/// Whether a file is a project (`<name>.cantilever.toml`) rather than a capture, going by its name.
+pub fn is_project(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("toml"))
+}
+
 /// Complete a partial path: returns the candidates and the longest common
 /// completion. Directories get a trailing separator.
 pub fn complete_path(partial: &str) -> (Vec<String>, String) {
@@ -373,6 +378,16 @@ mod tests {
         }
         for no in ["car.log", "dbc", "car.dbc.gz", "car.dbc/idle.log", "cardbc", ".dbc"] {
             assert!(!is_dbc(Path::new(no)), "{no}");
+        }
+    }
+
+    #[test]
+    fn projects_are_recognised_by_extension() {
+        for yes in ["car.cantilever.toml", "CAR.TOML", "../x.d/car.toml"] {
+            assert!(is_project(Path::new(yes)) && !is_dbc(Path::new(yes)), "{yes}");
+        }
+        for no in ["car.log", "toml", "car.cantilever.toml.autosave", "car.toml/idle.log", "car.dbc", ".toml"] {
+            assert!(!is_project(Path::new(no)), "{no}");
         }
     }
 

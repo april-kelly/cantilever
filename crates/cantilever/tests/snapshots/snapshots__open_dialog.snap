@@ -7,9 +7,9 @@ expression: h.screen()
 ┏ Messages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│ Select a message to see and  │
 ┃                                                                  ┃│ edit what is known about it. │
 ┃  No capture open.                                                ┃│                              │
-┃ ┏ Open capture or DBC ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ │
+┃ ┏ Open capture, project or DBC ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ │
 ┃ ┃                                                                                              ┃ │
-┃ ┃ candump logs (plain, .gz, .zst) open as captures; .dbc files are imported into the project.  ┃ │
+┃ ┃ candump logs (.gz/.zst too) open as captures, a .toml as the project; a .dbc is imported.    ┃ │
 ┃ ┃ Separate files with spaces. Tab completes. Relative paths start at the working directory.    ┃ │
 ┃ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ │
 ┃                                                                  ┃│                              │

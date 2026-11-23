@@ -21,21 +21,23 @@ use cantilever_core::undo::Edit;
 use cantilever_dbc::{ExportInput, ImportOptions, Resolution, export, merge, observe};
 use rayon::prelude::*;
 
-use crate::app::{App, CompareSort, DetailState, DisplayMode, Focus, SortKey, StatusKind, View};
+use crate::app::{App, CompareSort, DetailState, DisplayMode, Focus, SortKey, StatusKind, View, load_project};
 use crate::keymap::{Action, Context};
 use crate::popup::{
     Bits, ColourTarget, Confirm, ConfirmAction, Field, Form, FormKind, LineKind, Mark, Merge, PickItem, Picker,
     PickerKind, Popup, PromptKind, TextEdit, TextTarget,
 };
 use crate::ui::bits::BitSel;
-use crate::util::{TimeSpec, expand_home, fmt_offset, fmt_time, is_dbc, parse_bitrate, parse_offset, parse_time};
+use crate::util::{
+    TimeSpec, expand_home, fmt_offset, fmt_time, is_dbc, is_project, parse_bitrate, parse_offset, parse_time,
+};
 
 /// The commands of the `:` line, with a one-line description each.
 pub const COMMANDS: &[(&str, &str)] = &[
     ("w [file]", "save the project (optionally under a new name)"),
     ("q", "quit; q! discards changes, wq saves first"),
-    ("open <file>...", "add capture files; .dbc files are imported"),
-    ("project <file>", "open another project"),
+    ("open <file>...", "add capture files; a .toml project is opened, .dbc files are imported"),
+    ("project <file>", "open another project (whatever the file is called)"),
     ("close [capture]", "remove a capture from the project"),
     ("reload [capture]", "re-read a capture from disk"),
     ("split-iface [capture]", "replace a capture by one capture per interface"),
@@ -426,23 +428,35 @@ impl App {
             .map(|p| format!("{}/", p.display()))
             .unwrap_or_default();
         self.popups.push(Popup::prompt(
-            "Open capture or DBC",
-            "candump logs (plain, .gz, .zst) open as captures; .dbc files are imported into the project.\n\
+            "Open capture, project or DBC",
+            "candump logs (.gz/.zst too) open as captures, a .toml as the project; a .dbc is imported.\n\
              Separate files with spaces. Tab completes. Relative paths start at the working directory.",
             &dir,
             PromptKind::OpenCapture,
         ));
     }
 
-    /// Open files the user named: `.dbc` files are imported into the project,
-    /// everything else is added as a capture. Relative paths are resolved
-    /// against the working directory. Nothing is opened unless every file
-    /// exists and every DBC parses.
+    /// Open files the user named: a `.toml` file replaces the session with
+    /// that project, `.dbc` files are imported into the project, everything
+    /// else is added as a capture. Relative paths are resolved against the
+    /// working directory. Nothing is opened unless every file exists and the
+    /// project and every DBC parse.
     pub fn open_files(&mut self, files: &[PathBuf]) -> Result<(), String> {
         if files.is_empty() {
             return Err("enter one or more file names".into());
         }
-        for f in files {
+        let (mut projects, files): (Vec<PathBuf>, Vec<PathBuf>) = files.iter().cloned().partition(|f| is_project(f));
+        if let [a, b, ..] = projects.as_slice() {
+            return Err(format!("only one project can be open: {} or {}", a.display(), b.display()));
+        }
+        self.open_session(projects.pop(), files, false)
+    }
+
+    /// Open `project` (if any) in place of the session, then `files` in it.
+    /// Unsaved changes are only replaced when `discard` says so; otherwise
+    /// the user is asked first.
+    pub fn open_session(&mut self, project: Option<PathBuf>, files: Vec<PathBuf>, discard: bool) -> Result<(), String> {
+        for f in project.iter().chain(&files) {
             // Reason first: long paths get cut off on the status line.
             let problem = if f.is_dir() {
                 "is a directory"
@@ -456,9 +470,37 @@ impl App {
                 _ => format!("{problem}: {}", f.display()),
             });
         }
+        let loaded = project.as_deref().map(load_project).transpose().map_err(|e| e.to_string())?;
+        // Databases are read the way the project they go into asks for.
+        let pattern = &loaded.as_ref().map_or(&self.project, |(p, _)| p).dbc_settings.name_pattern;
         let mut imports = Vec::new();
         for f in files.iter().filter(|f| is_dbc(f)) {
-            imports.push((f.clone(), self.read_dbc(f)?));
+            imports.push((f.clone(), read_dbc(f, pattern)?));
+        }
+        if let (Some(typed), Some((loaded, path))) = (project, loaded) {
+            let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+            if self.dirty && !discard {
+                self.popups.push(Popup::Confirm(Confirm {
+                    title: "Unsaved changes".into(),
+                    lines: vec![
+                        (
+                            LineKind::Normal,
+                            format!("Opening {name} replaces the current project, which has unsaved changes."),
+                        ),
+                        (LineKind::Dim, "Esc cancels; save first (Ctrl-s) to keep them.".into()),
+                    ],
+                    options: vec![(
+                        'd',
+                        "discard them and open".into(),
+                        ConfirmAction::OpenProject { project: typed, files },
+                    )],
+                    scroll: 0,
+                }));
+                return Ok(());
+            }
+            self.info(format!("Opened {name}"));
+            self.install_project(loaded, Some(path));
+            self.offer_recovery();
         }
         for f in files.iter().filter(|f| !is_dbc(f)) {
             self.add_capture_path(f, None);
@@ -1340,6 +1382,11 @@ impl App {
             ConfirmAction::DiscardAutosave => {
                 let _ = std::fs::remove_file(self.autosave_file());
             }
+            ConfirmAction::OpenProject { project, files } => {
+                if let Err(e) = self.open_session(Some(project), files, true) {
+                    self.error(e);
+                }
+            }
             ConfirmAction::WriteExport { path, bytes, summary } => {
                 match cantilever_core::project::write_atomic(&path, &bytes) {
                     Ok(()) => self.info(format!("Exported {summary} to {}", path.display())),
@@ -1374,12 +1421,7 @@ impl App {
 
     /// Parse a DBC file with the project's import settings.
     pub fn read_dbc(&self, path: &Path) -> Result<cantilever_dbc::Imported, String> {
-        let opts = ImportOptions { name_pattern: self.project.dbc_settings.name_pattern.clone() };
-        cantilever_dbc::import_file(path, &opts).map_err(|e| match e {
-            // The I/O error names the file itself.
-            cantilever_dbc::ImportError::Io { .. } => e.to_string(),
-            _ => format!("{}: {e}", path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()),
-        })
+        read_dbc(path, &self.project.dbc_settings.name_pattern)
     }
 
     /// Read a DBC and merge it, asking about conflicts.
@@ -1575,7 +1617,7 @@ impl App {
             }
             "project" | "e" | "edit" => {
                 need(1, "project <file>")?;
-                self.open_project(&expand_home(rest)).map_err(|e| e.to_string())?;
+                self.open_session(Some(expand_home(rest)), Vec::new(), false)?;
             }
             "close" => {
                 let slot = self.capture_arg(args.first().copied())?;
@@ -2054,6 +2096,16 @@ impl App {
 pub enum InspectorItem {
     Signal(usize),
     Note(cantilever_core::project::BitSpan),
+}
+
+/// Parse a DBC file whose unnamed messages follow `name_pattern`.
+fn read_dbc(path: &Path, name_pattern: &str) -> Result<cantilever_dbc::Imported, String> {
+    let opts = ImportOptions { name_pattern: name_pattern.to_string() };
+    cantilever_dbc::import_file(path, &opts).map_err(|e| match e {
+        // The I/O error names the file itself.
+        cantilever_dbc::ImportError::Io { .. } => e.to_string(),
+        _ => format!("{}: {e}", path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()),
+    })
 }
 
 /// Tags must work as filter terms and as DBC attribute list entries.

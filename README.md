@@ -37,6 +37,7 @@ cargo build --release
 cantilever [OPTIONS] [FILES]...            open logs (plain, .gz or .zst) in the TUI
 cantilever idle.log brake.log vendor.dbc   .dbc files among them are imported
 cantilever --project car.cantilever.toml       open a saved project
+cantilever car.cantilever.toml [FILES]...      the same: a .toml among the files is the project
 cantilever summary <FILES>...              per-ID statistics, no TUI
 cantilever compare <A> <B>... [--by pgn] [--csv]
 cantilever export --project p.cantilever.toml --out car.dbc [--include-guesses]
@@ -106,7 +107,7 @@ message in either view.
 | `V` | mark rows for bulk tagging |
 | `/`, `:` | edit the filter, command line |
 | `u`, `Ctrl-r` | undo, redo |
-| `Ctrl-s`, `E`, `o` | save the project, export DBC, open more files (logs, or DBC files to import) |
+| `Ctrl-s`, `E`, `o` | save the project, export DBC, open files (logs, a project, DBC files to import) |
 | `J` `G` `P` | J1939 columns, group by PGN, apply annotations to the whole PGN |
 | `R` `F` `p` `y` (Compare) | set reference, cycle preset, jump to Playback, copy CSV |
 | `q` | quit (asks when there are unsaved changes) |
@@ -127,12 +128,15 @@ timeline.
 `claims`, `tp on|off`, `errors`, `set <option> <value>`, `undo`, `redo`,
 `help`. Captures are named by their number or label.
 
-`:open` and the open dialog take several files separated by spaces. Files
-ending in `.dbc` are imported into the project, everything else is opened as a
-capture; if a file is missing or a DBC does not parse, nothing is opened.
-Relative paths start at the directory cantilever was started in and `~/` is
-your home directory; the project stores them as clean paths relative to the
-project file.
+`:open` and the open dialog take several files separated by spaces. A file
+ending in `.toml` is opened as the project, replacing the session (you are
+asked first when there are unsaved changes); files ending in `.dbc` are
+imported into the project; everything else is opened as a capture in it. If a
+file is missing, or the project or a DBC does not parse, nothing is opened.
+`:project <file>` opens a project whatever the file is called. Relative paths
+start at the directory cantilever was started in and `~/` is your home
+directory; the project stores them as clean paths relative to the project
+file.
 
 ### Filters (`/`)
 

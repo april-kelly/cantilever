@@ -25,11 +25,24 @@ use ratatui::layout::Rect;
 
 use crate::config::Config;
 use crate::keymap::Keymap;
-use crate::popup::Popup;
+use crate::popup::{Confirm, ConfirmAction, LineKind, Popup};
 use crate::rows::{TraceIndex, TraceStamp};
 use crate::theme::{ColourMode, Theme};
 use crate::ui::bits::BitSel;
 use crate::util::absolute_clean;
+
+/// Read a project file the user named. Returns it with its own path; both
+/// that and the paths in the project are absolute and free of `.` and `..`,
+/// however the file was named and wherever its captures are relative to it.
+pub fn load_project(path: &Path) -> Result<(Project, PathBuf), ProjectError> {
+    let path = absolute_clean(path);
+    let mut project = Project::load(&path)?;
+    let files = project.captures.iter_mut().map(|c| &mut c.path);
+    for p in files.chain(&mut project.j1939_names).chain(&mut project.dbc_settings.output) {
+        *p = absolute_clean(p);
+    }
+    Ok((project, path))
+}
 
 /// The two main views.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1321,9 +1334,8 @@ impl App {
 
     /// Open a project file from disk.
     pub fn open_project(&mut self, path: &Path) -> Result<(), ProjectError> {
-        let project = Project::load(path)?;
-        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        self.install_project(project, Some(abs));
+        let (project, path) = load_project(path)?;
+        self.install_project(project, Some(path));
         Ok(())
     }
 
@@ -1340,6 +1352,26 @@ impl App {
             }
             None => Some(auto),
         }
+    }
+
+    /// Ask whether to recover an autosave that is newer than the project just opened.
+    pub fn offer_recovery(&mut self) {
+        let Some(auto) = self.pending_recovery() else { return };
+        self.popups.push(Popup::Confirm(Confirm {
+            title: "Recover unsaved work?".into(),
+            lines: vec![
+                (
+                    LineKind::Normal,
+                    format!("An autosave exists that is newer than the saved project: {}", auto.display()),
+                ),
+                (LineKind::Dim, "Recovering loads it; you can still decide not to save.".into()),
+            ],
+            options: vec![
+                ('r', "recover".into(), ConfirmAction::RecoverAutosave),
+                ('d', "delete the autosave".into(), ConfirmAction::DiscardAutosave),
+            ],
+            scroll: 0,
+        }));
     }
 
     /// Load the autosave over the current project.

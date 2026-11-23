@@ -497,6 +497,151 @@ CM_ BO_ 201 \"Engine speed and load\";\n",
     assert!(h.status().contains("not a valid DBC file"), "{}", h.status());
 }
 
+#[test]
+fn project_files_open_from_the_dialog_and_the_command_line() {
+    let dir = Scratch::new("open-project");
+    let file = dir.path("analysis.cantilever.toml");
+    let mut h = dir.session();
+    annotate(&mut h);
+    h.command(&format!("w {}", file.display()));
+    let saved = h.app.project.clone();
+    let opened = |h: &mut Harness, how: &str| {
+        assert!(h.app.popups.is_empty(), "{how}: {}", h.screen());
+        assert!(h.status().contains("Opened analysis.cantilever.toml"), "{how}: {}", h.status());
+        h.app.wait_for_loads();
+        assert_eq!(h.app.project_path.as_deref(), Some(file.as_path()), "{how}");
+        assert_eq!(h.app.project, saved, "{how}");
+        assert_eq!(h.app.ready_slots().len(), 2, "{how}: the project's captures are loaded, the project is not one");
+        assert!(!h.app.dirty, "{how}");
+        let s = h.screen();
+        assert!(s.contains("project: analysis") && s.contains("BrakeStatus"), "{how}\n{s}");
+    };
+
+    // The open dialog, with Tab completing the name.
+    let mut h = Harness::new(120, 40);
+    h.keys("o").text(&format!("{}/ana", dir.0.display())).keys("tab enter");
+    opened(&mut h, "dialog");
+    // The command line: `:open` by extension, `:project` for any name.
+    let mut h = Harness::new(120, 40);
+    h.command(&format!("open {}", file.display()));
+    opened(&mut h, ":open");
+    let mut h = Harness::new(120, 40);
+    h.command(&format!("project {}", file.display()));
+    opened(&mut h, ":project");
+    // A relative path, the extension in capitals.
+    let cwd = std::env::current_dir().unwrap();
+    let relative = cantilever_core::project::relative_to(&file, &cwd);
+    assert!(relative.is_relative() && relative.starts_with(".."), "{}", relative.display());
+    let mut h = Harness::new(120, 40);
+    h.command(&format!("open {}", relative.display()));
+    opened(&mut h, "relative :open");
+    let upper = dir.path("UPPER.TOML");
+    std::fs::copy(&file, &upper).unwrap();
+    let mut h = Harness::new(120, 40);
+    h.keys("o").text(&upper.display().to_string()).keys("enter");
+    h.app.wait_for_loads();
+    assert_eq!((h.app.project_path.as_deref(), h.app.ready_slots().len()), (Some(upper.as_path()), 2));
+
+    // Together with a log and a database: both go into the project that was opened.
+    let dbc = dir.path("vendor.dbc");
+    write_dbc(&dbc, &[(0x0C9, "EngineData", "Rpm")]);
+    std::fs::copy(data("mixed.log"), dir.path("mixed.log")).unwrap();
+    let mut h = Harness::new(120, 40);
+    h.command(&format!("open {} {} {}", dir.path("mixed.log").display(), dbc.display(), file.display()));
+    h.app.wait_for_loads();
+    assert_eq!(h.app.project_path.as_deref(), Some(file.as_path()));
+    let labels: Vec<&str> = h.app.project.captures.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["idle", "brake", "mixed"]);
+    assert_eq!((h.app.project.name(BRAKE), h.app.project.name(ENGINE)), (Some("BrakeStatus"), Some("EngineData")));
+    assert!(h.app.dirty, "the project gained a capture and a message");
+    h.keys("u");
+    assert_eq!(h.app.project.name(ENGINE), None, "the import is the one undo step in the new session");
+
+    // What cannot be opened is refused in place and leaves the session alone.
+    let other = dir.path("other.cantilever.toml");
+    std::fs::copy(&file, &other).unwrap();
+    let broken = dir.path("broken.toml");
+    std::fs::write(&broken, "version = 1\n[[capture]]\nlabel = 7\n").unwrap();
+    let mut h = Harness::new(120, 40);
+    h.keys("o").text(&format!("{} {}", file.display(), other.display())).keys("enter");
+    assert!(h.screen().contains("only one project can be open"), "{}", h.screen());
+    h.keys("ctrl-u").text(&format!("{} {}", dir.path("idle.log").display(), broken.display())).keys("enter");
+    assert!(h.screen().contains("broken.toml: "), "{}", h.screen());
+    h.keys("ctrl-u").text(&dir.path("absent.toml").display().to_string()).keys("enter");
+    assert!(h.screen().contains("no such file: "), "{}", h.screen());
+    assert_eq!(h.app.popups.len(), 1, "the dialog stays open");
+    h.keys("esc");
+    h.command(&format!("project {}", broken.display()));
+    assert!(h.status().contains("broken.toml: "), "{}", h.status());
+    assert!(h.app.project.captures.is_empty() && h.app.project_path.is_none());
+}
+
+#[test]
+fn opening_a_project_asks_before_replacing_unsaved_work() {
+    let dir = Scratch::new("open-project-dirty");
+    let file = dir.path("analysis.cantilever.toml");
+    let mut h = dir.session();
+    annotate(&mut h);
+    h.command(&format!("w {}", file.display()));
+    std::fs::copy(data("mixed.log"), dir.path("mixed.log")).unwrap();
+
+    for how in ["o", ":open", ":project"] {
+        // A session with a name that exists nowhere else.
+        let mut h = dir.session();
+        h.app.sel_key = Some(LAMP);
+        h.keys("n").text("Unsaved").keys("enter");
+        assert!(h.app.dirty);
+        let ask = |h: &mut Harness| match how {
+            "o" => {
+                h.keys("o ctrl-u").text(&format!("{} {}", file.display(), dir.path("mixed.log").display()));
+                h.keys("enter");
+            }
+            ":open" => {
+                h.command(&format!("open {} {}", file.display(), dir.path("mixed.log").display()));
+            }
+            _ => {
+                h.command(&format!("project {}", file.display()));
+            }
+        };
+        ask(&mut h);
+        let s = h.screen();
+        assert!(s.contains("Unsaved changes") && s.contains("Opening analysis.cantilever.toml replaces"), "{how}\n{s}");
+        // Esc keeps everything as it was.
+        h.keys("esc");
+        assert!(h.app.popups.is_empty(), "{how}");
+        assert_eq!((h.app.project.name(LAMP), h.app.project_path.clone(), h.app.dirty), (Some("Unsaved"), None, true));
+        assert_eq!(h.app.project.captures.len(), 2, "{how}: nothing was opened yet");
+        // Discarding opens the project and then whatever else was named.
+        ask(&mut h);
+        h.keys("d");
+        h.app.wait_for_loads();
+        assert!(h.app.popups.is_empty(), "{how}");
+        assert_eq!(h.app.project_path.as_deref(), Some(file.as_path()), "{how}");
+        assert_eq!((h.app.project.name(LAMP), h.app.project.name(BRAKE)), (None, Some("BrakeStatus")), "{how}");
+        assert_eq!(h.app.project.captures.len(), if how == ":project" { 2 } else { 3 }, "{how}");
+        // Saved work is replaced without a question.
+        h.command(&format!("w {}", dir.path("elsewhere.cantilever.toml").display()));
+        ask(&mut h);
+        assert!(h.app.popups.is_empty() && h.status().contains("Opened analysis"), "{how}: {}", h.status());
+    }
+
+    // An autosave newer than the project is offered, as it is at startup.
+    let mut h = dir.open("analysis.cantilever.toml");
+    h.app.config.autosave_secs = 60;
+    h.app.sel_key = Some(LAMP);
+    h.keys("n").text("Crashed").keys("enter");
+    h.tick(61_000);
+    assert!(dir.path("analysis.cantilever.toml.autosave").is_file());
+    let mut fresh = Harness::new(120, 40);
+    fresh.keys("o").text(&file.display().to_string()).keys("enter");
+    assert!(fresh.screen().contains("Recover unsaved work?"), "{}", fresh.screen());
+    assert_eq!(fresh.app.project.name(LAMP), None);
+    fresh.keys("r");
+    fresh.app.wait_for_loads();
+    assert_eq!(fresh.app.project.name(LAMP), Some("Crashed"));
+    assert!(fresh.app.dirty && fresh.app.popups.is_empty());
+}
+
 /// A small database: `BO_ <id> <name>` with one 8-bit signal each.
 fn write_dbc(path: &Path, messages: &[(u32, &str, &str)]) {
     let mut text = String::from("VERSION \"\"\n\nBU_: ECM\n\n");
@@ -624,6 +769,18 @@ fn cli_refuses_missing_and_broken_dbc_files_before_starting() {
     assert!(!ok && err.contains("idle.log: not a valid DBC file"), "{err}");
     let (ok, _, err) = run(cantilever().arg("--no-config").arg("--dbc").arg(dir.path("absent.dbc")));
     assert!(!ok && err.contains("absent.dbc: no such file"), "{err}");
+    // The same goes for projects named among the files.
+    let (a, b) = (dir.path("a.cantilever.toml"), dir.path("b.cantilever.toml"));
+    std::fs::write(&a, "version = 1\n").unwrap();
+    std::fs::write(&b, "version = 1\n[[capture]]\nlabel = 7\n").unwrap();
+    let (ok, _, err) = run(cantilever().arg("--no-config").arg(&b));
+    assert!(!ok && err.contains("b.cantilever.toml: "), "{err}");
+    let (ok, _, err) = run(cantilever().arg("--no-config").arg(&a).arg(&b));
+    assert!(!ok && err.contains("only one project can be open"), "{err}");
+    let (ok, _, err) = run(cantilever().arg("--no-config").arg("--project").arg(&a).arg(&a));
+    assert!(!ok && err.contains("only one project can be open"), "{err}");
+    let (ok, _, err) = run(cantilever().arg("--no-config").arg(dir.path("absent.toml")));
+    assert!(!ok && err.contains("absent.toml: no such file"), "{err}");
 }
 
 fn run(cmd: &mut Command) -> (bool, String, String) {

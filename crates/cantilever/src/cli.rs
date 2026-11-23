@@ -17,9 +17,8 @@ use rayon::prelude::*;
 
 use crate::app::App;
 use crate::config::Config;
-use crate::popup::{Confirm, ConfirmAction, LineKind, Popup};
 use crate::theme::{ColourMode, Theme};
-use crate::util::{fmt_period, fmt_rate, fmt_time, is_dbc, parse_bitrate};
+use crate::util::{fmt_period, fmt_rate, fmt_time, is_dbc, is_project, parse_bitrate};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -32,7 +31,8 @@ pub struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
 
-    /// candump logs to open (plain, .gz or .zst); .dbc files are imported into the project
+    /// candump logs to open (plain, .gz or .zst); a .toml file is opened as the
+    /// project and .dbc files are imported into it
     files: Vec<PathBuf>,
 
     /// DBC file to import into the project, whatever its extension (repeatable)
@@ -422,7 +422,19 @@ fn session(cli: &Cli) -> Result<App, String> {
     if let Some(theme) = app.config.theme {
         app.theme = Theme::new(theme);
     }
-    if let Some(p) = &cli.project {
+    for f in cli.files.iter().chain(&cli.dbc) {
+        if !f.is_file() {
+            return Err(format!("{}: no such file", f.display()));
+        }
+    }
+    // A project may be named by the option or, like in the open dialog, among the files.
+    let (projects, files): (Vec<&PathBuf>, Vec<&PathBuf>) = cli.files.iter().partition(|f| is_project(f));
+    let mut named = cli.project.iter().chain(projects);
+    let project = named.next();
+    if let (Some(a), Some(b)) = (project, named.next()) {
+        return Err(format!("only one project can be open: {} or {}", a.display(), b.display()));
+    }
+    if let Some(p) = project {
         if p.exists() {
             app.open_project(p).map_err(|e| e.to_string())?;
         } else {
@@ -430,13 +442,8 @@ fn session(cli: &Cli) -> Result<App, String> {
             app.project_path = Some(std::path::absolute(p).unwrap_or_else(|_| p.clone()));
         }
     }
-    for f in cli.files.iter().chain(&cli.dbc) {
-        if !f.is_file() {
-            return Err(format!("{}: no such file", f.display()));
-        }
-    }
     // Databases are read before anything is opened, so a broken one stops the start.
-    let (dbcs, logs): (Vec<&PathBuf>, Vec<&PathBuf>) = cli.files.iter().partition(|f| is_dbc(f));
+    let (dbcs, logs): (Vec<&PathBuf>, Vec<&PathBuf>) = files.into_iter().partition(|f| is_dbc(f));
     let imports = dbcs
         .into_iter()
         .chain(&cli.dbc)
@@ -475,27 +482,11 @@ fn session(cli: &Cli) -> Result<App, String> {
         app.set_filter(f).map_err(|e| format!("--filter: {e}"))?;
     }
     // Opening files is not an edit the user needs to be asked about on quit.
-    if cli.project.is_none() || logs.is_empty() {
+    if project.is_none() || logs.is_empty() {
         app.dirty = false;
     }
     app.status = None;
-    if let Some(auto) = app.pending_recovery() {
-        app.popups.push(Popup::Confirm(Confirm {
-            title: "Recover unsaved work?".into(),
-            lines: vec![
-                (
-                    LineKind::Normal,
-                    format!("An autosave exists that is newer than the saved project: {}", auto.display()),
-                ),
-                (LineKind::Dim, "Recovering loads it; you can still decide not to save.".into()),
-            ],
-            options: vec![
-                ('r', "recover".into(), ConfirmAction::RecoverAutosave),
-                ('d', "delete the autosave".into(), ConfirmAction::DiscardAutosave),
-            ],
-            scroll: 0,
-        }));
-    }
+    app.offer_recovery();
     // Importing is an edit (and one undo step per file). It comes last: the
     // merge waits for the answer about the autosave, which may replace the project.
     app.queue_imports(imports);
@@ -573,6 +564,58 @@ mod tests {
         assert!(Cli::try_parse_from(["cantilever", "export"]).is_err());
         let cli = Cli::try_parse_from(["cantilever", "a.log", "car.dbc", "--dbc", "x.txt", "--dbc", "y"]).unwrap();
         assert_eq!((cli.files.len(), cli.dbc.len()), (2, 2));
+    }
+
+    #[test]
+    fn a_project_among_the_files_is_opened() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = std::env::temp_dir().join(format!("cantilever-cli-project-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(root.join("tests/data/idle.log"), dir.join("idle.log")).unwrap();
+        std::fs::copy(root.join("tests/data/brake.log"), dir.join("brake.log")).unwrap();
+        let project = dir.join("car.cantilever.toml");
+        std::fs::write(
+            &project,
+            "version = 1\n\n[[capture]]\npath = \"idle.log\"\nlabel = \"idle\"\n\n[message.0x0C9]\nname = \"EngineData\"\n",
+        )
+        .unwrap();
+        let start = |args: &[&Path]| {
+            let args = [Path::new("cantilever"), Path::new("--no-config")].into_iter().chain(args.iter().copied());
+            session(&Cli::try_parse_from(args).unwrap())
+        };
+        let engine = MessageKey::standard(0x0C9);
+
+        // As a file it does what --project does.
+        for args in [&[project.as_path()][..], &[Path::new("--project"), &project]] {
+            let mut app = start(args).unwrap();
+            app.wait_for_loads();
+            assert_eq!(app.project_path.as_deref(), Some(project.as_path()));
+            assert_eq!(app.project.name(engine), Some("EngineData"));
+            assert_eq!((app.project.captures.len(), app.ready_slots().len()), (1, 1), "the project is not a capture");
+            assert!(!app.dirty);
+        }
+        // Logs named next to it are added to the project, which then has something to save.
+        let mut app = start(&[&dir.join("brake.log"), &project]).unwrap();
+        app.wait_for_loads();
+        assert_eq!(app.project_path.as_deref(), Some(project.as_path()));
+        assert_eq!((app.project.captures.len(), app.ready_slots().len()), (2, 2));
+        assert!(app.dirty);
+        // A relative path works like an absolute one.
+        let cwd = std::env::current_dir().unwrap();
+        let relative = cantilever_core::project::relative_to(&project, &cwd);
+        assert!(relative.is_relative(), "{}", relative.display());
+        let app = start(&[&relative]).unwrap();
+        assert_eq!(app.project.name(engine), Some("EngineData"));
+        assert_eq!(app.project.captures[0].path, dir.join("idle.log"));
+
+        // One project at a time, and only one that exists: --project alone may name a new one.
+        let err = |args: &[&Path]| start(args).err().expect("refused");
+        assert!(err(&[&project, &project]).contains("only one project can be open"));
+        assert!(err(&[Path::new("--project"), &project, &project]).contains("only one project can be open"));
+        assert!(err(&[&dir.join("new.cantilever.toml")]).contains("new.cantilever.toml: no such file"));
+        let app = start(&[Path::new("--project"), &dir.join("new.cantilever.toml")]).unwrap();
+        assert_eq!(app.project_path, Some(dir.join("new.cantilever.toml")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
