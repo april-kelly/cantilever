@@ -47,14 +47,20 @@ pub struct MergePlan {
     pub new_nodes: Vec<String>,
 }
 
-/// The parts of a signal that define what it decodes to.
-fn core(s: &SignalAnnotation) -> (String, u16, u16, bool, bool, u64, u64, Option<String>) {
+/// The parts of a signal that define what it decodes to: name, start bit,
+/// length, whether Motorola, signed and float (and then how wide the
+/// exponent is), factor, offset, multiplexing.
+type Core = (String, u16, u16, ([bool; 3], Option<u8>), u64, u64, Option<String>);
+
+fn core(s: &SignalAnnotation) -> Core {
     (
         s.name.clone(),
         s.start_bit,
         s.length,
-        s.byte_order == cantilever_core::project::ByteOrder::Motorola,
-        s.signed,
+        (
+            [s.byte_order == cantilever_core::project::ByteOrder::Motorola, s.signed, s.float],
+            s.float_format().map(|f| f.exponent()),
+        ),
         s.factor.to_bits(),
         s.offset.to_bits(),
         s.multiplex.map(|m| m.to_string()),
@@ -63,7 +69,7 @@ fn core(s: &SignalAnnotation) -> (String, u16, u16, bool, bool, u64, u64, Option
 
 fn same_layout(a: &SignalAnnotation, b: &SignalAnnotation) -> bool {
     let (ca, cb) = (core(a), core(b));
-    (ca.1, ca.2, ca.3, ca.4, ca.5, ca.6, &ca.7) == (cb.1, cb.2, cb.3, cb.4, cb.5, cb.6, &cb.7)
+    (ca.1, ca.2, ca.3, ca.4, ca.5, &ca.6) == (cb.1, cb.2, cb.3, cb.4, cb.5, &cb.6)
 }
 
 /// Combine two annotations, preferring `a` wherever both have a value.
@@ -259,6 +265,21 @@ mod tests {
             NodeDef { name: "ABS".into(), ..Default::default() },
         ];
         (p, imp)
+    }
+
+    #[test]
+    fn a_float_is_the_same_only_with_the_same_exponent() {
+        let mut a = sig("F", 0, 12);
+        a.float = true;
+        let mut b = a.clone();
+        assert!(same_layout(&a, &b));
+        b.exponent_bits = Some(4);
+        assert!(!same_layout(&a, &b));
+        // The usual width, spelled out.
+        b.exponent_bits = Some(5);
+        assert!(same_layout(&a, &b));
+        b.float = false;
+        assert!(!same_layout(&a, &b));
     }
 
     #[test]

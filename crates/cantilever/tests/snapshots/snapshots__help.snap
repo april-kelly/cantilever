@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare                                                                  project: untitled*
+ cantilever  1 Playback   2 Compare   3 Signals                                                      project: untitled*
  Capture: ● ┏ Help ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓───────────┐
 ┌ Messages (┃ Playback view                                                                                ┃           │
 │  ID       ┃ 0                          Stop and rewind                                                   ┃           │

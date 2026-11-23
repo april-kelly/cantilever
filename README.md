@@ -5,7 +5,7 @@ captures, compare them, annotate what you learn, and export the result as a
 DBC file that cantools, SavvyCAN, CANdb++ or python-can can load.
 
 ```
- cantilever  1 Playback   2 Compare                                                  project: untitled*
+ cantilever  1 Playback   2 Compare   3 Signals                                      project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                sort: ID ┌ Inspector ───────────────────┐
 ┏ Messages (live state) · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│ 0x1A0 BrakeStatus            │
 ┃  ID       Name           Count     Hz DLC Data                   ┃│ tags: brake                  │
@@ -21,7 +21,8 @@ DBC file that cantools, SavvyCAN, CANdb++ or python-can can load.
 
 The typical workflow: record a baseline log and a log of "the thing happening",
 open both, look at the Compare view for what differs, then name, tag and
-describe the interesting messages and bits. Annotations live in a small TOML
+describe the interesting messages and bits, and try out in the Signals view
+what the bytes of a message might mean. Annotations live in a small TOML
 project file; the DBC is an export of it.
 
 ## Build and run
@@ -66,7 +67,7 @@ timestamps (`-td`) are detected and converted. Captures start at t = 0 by
 default; `:align absolute` keeps real start times and `:offset <capture>
 <time>` shifts one capture.
 
-## The two views
+## The three views
 
 **Playback** (`1`) replays the captures against one clock. The Monitor shows
 one row per ID with the payload at the playhead, bytes that just changed
@@ -81,8 +82,12 @@ the most different IDs to the top. `Enter` opens the message diff: a per-bit
 activity heatmap per capture, byte ranges, the most frequent payloads, a
 period histogram and a sparkline of the byte or signal under the cursor.
 
+**Signals** (`3`) plots the message selected in either of the other views,
+one lane per signal, and reshapes signals with single keys; see
+[Trying out signals](#trying-out-signals).
+
 The Inspector on the right (`i`) shows what is known about the selected
-message in either view.
+message in Playback and Compare.
 
 ### Keys
 
@@ -110,6 +115,7 @@ message in either view.
 | `Ctrl-s`, `E`, `o` | save the project, export DBC, open files (logs, a project, DBC files to import) |
 | `J` `G` `P` | J1939 columns, group by PGN, apply annotations to the whole PGN |
 | `R` `F` `p` `y` (Compare) | set reference, cycle preset, jump to Playback, copy CSV |
+| `3` | the Signals view for the selected message (its keys are listed below) |
 | `q` | quit (asks when there are unsaved changes) |
 
 The mouse works too: click to select, wheel to scroll, click or drag the
@@ -123,7 +129,8 @@ timeline.
 `goto <time>`, `speed <factor|max>`, `stop`, `filter [expr]`,
 `filter save|load|delete <name>`, `filters`, `tags`, `nodes`, `bookmarks`,
 `name <name>`, `tag <tag>`, `export dbc [file]`, `export compare <file.csv>`,
-`export log <file>`, `import dbc <file>`, `protocol raw|j1939`,
+`export log <file>`, `import dbc <file>`,
+`graph line|histogram|waterfall|auto`, `protocol raw|j1939`,
 `compare-by id|pgn`, `names <file.csv>`, `apply-names [all]`, `j1939-nodes`,
 `claims`, `tp on|off`, `errors`, `set <option> <value>`, `undo`, `redo`,
 `help`. Captures are named by their number or label.
@@ -172,10 +179,110 @@ Everything is optional and can be partial: a tag alone is a valid annotation.
 * **Suggestions** in the bit inspector: counters, checksum candidates, constant
   bytes and bits that differ from the reference capture, each accepted with one
   key.
-* **Signals** carry name, layout, sign, factor, offset, min/max, unit,
-  receivers, a value table, optional multiplexing and an SPN. Overlapping
-  signals are allowed as alternative hypotheses; only one of them is exported.
+* **Signals** carry name, layout, type (unsigned, signed, or a float of 8, 10,
+  12, 14, 16, 32 or 64 bits), factor, offset, min/max, unit, receivers, a value
+  table, optional multiplexing and an SPN. Overlapping signals are allowed as
+  alternative hypotheses; only one of them is exported. `S` opens the editor
+  with every property; the Signals view (`3`) changes one at a time and
+  shows at once what the values turn into.
 * All edits are undoable (`u`, 1000 levels).
+
+## Trying out signals
+
+The Signals view (`3`) is for finding out what the bytes of a message mean by
+trying: every change is one key, redraws the graph at once and is one undo
+step.
+
+```
+ cantilever  1 Playback   2 Compare   3 Signals                                  project: untitled*
+┌ 0x1A0 BrakeStatus · 8 bytes · payload at 00:03.000 · 250 frames · 50.0 Hz ───────────────────────┐
+│ byte  0  01    1  B4    2  00    3  95    4  00    5  FF    6  00    7  4C                       │
+│ bits  00000001 10110100 00000000 10010101 00000000 11111111 00000000 01001100                    │
+│ B3_7 · start 31 · 1 bit · Intel · bit · scale 1 · offset 0 · unit — · = 1                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+┏ Waterfall (auto) · 10 signals + 1 byte without one ━━━━━━━━━━━━━ ● brake · 00:00.000 – 00:04.998 ┓
+┃  Pressed      0|1@1+    bit     Pressed ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▒███████████████████████████▒▁▁▁▁▁▁▁▁▁▁▁┃
+┃  PedalPos     8|8@1+    uint       90 % ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▂▂▃▃▄▅▅▆▆▇██████████████████▁▁▁▁▁▁▁▁▁▁▁▁┃
+┃▸ B3_7         31|1@1+   bit           1 ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▒███████████████████████████┃
+┃  B3_6         30|1@1+   bit           0 ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▒██████████████▒▁▁▁▁▁▁▁▁▁▁▁▁▁▒█████████████┃
+┃  B3_5         29|1@1+   bit           0 ▁▁▁▁▁▁▁▒██████▒▁▁▁▁▁▁▁███████▒▁▁▁▁▁▁▒██████▒▁▁▁▁▁▁▁▒█████┃
+┃  B3_4         28|1@1+   bit           1 ▁▁▁▒███▒▁▁▁███▒▁▁▁▒███▁▁▁▒███▒▁▁▁███▒▁▁▁▒██▒▁▁▁▒███▒▁▁▒██┃
+┃  B3_3         27|1@1+   bit           0 ▁▁█▒▁▒█▒▁▒█▁▒█▒▁▒█▒▁▒█▁▒█▒▁▒█▒▁██▁▒█▒▁▒█▒▁█▒▁▒█▒▁▒█▒▁█▒▁▒┃
+┃  B3_2         26|1@1+   bit           1 ▁█▒▒▒▒▒▒▒▒█▁▒▒▒▒▒▒▒▒▒█▒▒▒▒▒▒▒▒▒▁█▒▒▒▒▒▒▒▒▒▁▒▒▒▒▒▒▒▒▒█▁▒▒▒┃
+┃  B3_1         25|1@1+   bit           0 ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒┃
+┃  B3_0         24|1@1+   bit           1 ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒┃
+┃  byte 7                 raw        0x4C █▆▅▄▆▄▂▂▄▂▄▅▆█▇▁▇▃▅▄▆▄▅█▃▁▁▄▅▅▃▅▇▇▁▃▄▂▃▁█▂█▂▄▄▆▃▂▄▃▂▃▅▅▇▅┃
+┃  250 frames                             ──────────────────────────────────▲──────────────────────┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+```
+
+On top is the payload at the playhead with every signal's bits in its colour
+and the row under the cursor highlighted, and that row's properties spelled
+out. Below, each row has a lane; here byte 3, a counter, has been split into
+its bits with `b`. The rows are the signals of the message and,
+as candidates, every byte that changes and has no signal yet: the first
+change made to such a byte turns it into a signal, so there is nothing to
+create before you start. Rows are in the order of the payload.
+
+| Key | Action |
+| --- | --- |
+| `↑` `↓` | select a signal, or a byte without one |
+| `-` `+`, `[` `]` | one bit narrower / wider; narrower / wider to the next whole byte |
+| `H` `L`, `K` `J` (or Shift-arrows) | move one bit left / right; one byte earlier / later |
+| `o` | byte order: Intel ↔ Motorola |
+| `t` `T` | next / previous type: uint, int, float, bit |
+| `f` `F` | a float shorter than 32 bits: one bit more / fewer for the exponent |
+| `s` `O` `U`, `n` | scale (`0.25` or `1/256`), offset, unit (empty clears each); name |
+| `a` | add the next signal shaped like this one in the free bits after it |
+| `c` | copy the signal in place, to try another reading of the same bits |
+| `b` | split into one-bit flags |
+| `x`, `e` | delete; exported or not |
+| `g` | next graph: line, histogram, waterfall (`:graph auto` goes back to automatic) |
+| `z` `Z`, `Esc` | zoom the time axis in / out around the playhead; show everything |
+| `r` | hide or show the bytes without a signal |
+| `{` `}` | plot another capture that has the message |
+| `Space` `←` `→` `,` `.` `<` `>` | play, seek and step as in Playback |
+| `Enter`, `d`, `B` | the signal editor, its description, the bit inspector |
+
+**Graphs.** *Line* draws each value over time a few rows high, with its range
+beside it. *Histogram* counts how often each value occurs and marks where the
+current one falls. *Waterfall* gives every row a single line: a flag is a
+block while it is set, anything else a bar as high as the value is in its
+range. Many flags then fit on one screen and line up in time, which is why a
+message whose signals are mostly one-bit flags gets the waterfall without
+being asked; other messages start with lines. A graph chosen with `g` stays
+with its message for the session. Graphs over time show the playhead as a
+column, follow it when zoomed, and take a mouse click as a seek.
+
+**Width, position and type.** Changing the width keeps the DBC start bit
+(the least significant bit of an Intel signal, the most significant of a
+Motorola one), so both grow into the following bytes. Moves follow the
+payload as drawn, bit 7 on the left. The types are what the bits are read as:
+an unsigned or signed integer, a float or a single bit. A float is 8, 10, 12,
+14, 16, 32 or 64 bits wide: as a float a signal keeps its bits when it has one
+of those widths and otherwise takes the next one up, `-` `+` step through
+them, and `[` `]` through the ones that are whole bytes. Going through float
+or bit and back restores the width the signal had. A type that would not fit
+where the signal lies is skipped.
+
+**Floats.** At 32 and 64 bits a float is IEEE 754 single or double precision,
+at 16 bits half precision. No standard covers anything shorter, so such a
+float is read as a half-precision one that stops early: a sign bit, 5 bits of
+exponent, and the rest as the fraction (2 bits of it in a byte, 8 in 14 bits),
+with subnormal numbers, infinities and NaN meaning what they mean in IEEE 754.
+Not every device splits a short float like that, so `f` and `F` move a bit
+from the fraction to the exponent and back, between 2 bits and 11 as far as
+the width leaves room; the line under the payload names the split in force.
+With an 8-bit exponent the float is the leading bits of a single, with 11
+those of a double. The graph redraws with each press: for a quantity that
+changes gradually, the right split is the one that draws a smooth line.
+
+**Alternatives.** `c` makes a copy that is not exported, so two readings of
+the same bytes can be compared lane by lane without breaking the export;
+exported signals that overlap are marked with `!`.
+
+On a very long capture the graph reads a sample of the frames (it says so
+under the lanes); zooming in brings every frame back.
 
 ### J1939
 
@@ -226,7 +333,9 @@ unit = "%"
 confidence = "guess"
 ```
 
-Message keys are the hex ID, with an `x` suffix for 29-bit IDs
+A signal is an unsigned integer unless it says `signed = true` or
+`float = true`; a float shorter than 32 bits whose exponent is not 5 bits wide
+adds `exponent_bits = 4`. Message keys are the hex ID, with an `x` suffix for 29-bit IDs
 (`0x18FEF100x`) and `+fd` for CAN FD. `start_bit` is the position of the
 signal's **least significant bit**, counted as `byte * 8 + bit` with bit 0 the
 LSB of each byte, for both byte orders. That differs from DBC, which numbers
@@ -243,6 +352,8 @@ export and import, and the UI shows the DBC notation (`7|16@0+`).
 | message | `BO_`; 29-bit IDs carry bit 31; unnamed ones become `MSG_<id>` |
 | description, byte and bit notes | `CM_ BO_`, notes appended as `[byte 3] …` lines |
 | signal, its description, value table | `SG_`, `CM_ SG_`, `VAL_` |
+| float signals of 32 and 64 bits | `SIG_VALTYPE_` (1 = single, 2 = double); written with `-` |
+| shorter float signals | nothing: DBC has no such type, so they are left out with a warning |
 | multiplexing | `M` / `m<n>` |
 | tags, confidence | attributes `CantileverTags`, `CantileverConfidence` (`CantileverSigTags`, `CantileverSigConfidence` on signals) |
 | CAN FD, J1939 | `VFrameFormat` (`StandardCAN_FD`, `ExtendedCAN_FD`, `J1939PG`), `BusType`, `ProtocolType`, `SPN`, `NmStationAddress`, `NmJ1939*` |
@@ -286,7 +397,7 @@ rate = 0.15
 dlc = 0.10
 bits = 0.25
 
-[keys.playback]              # contexts: global, playback, compare
+[keys.playback]              # contexts: global, playback, compare, signals
 p = "play-pause"
 [keys.global]
 q = "none"                   # unbind
@@ -306,10 +417,14 @@ desktop, files in the page cache, release build:
 | seek | < 100 ms | 0.2 ms mean, 0.7 ms worst |
 | comparison of 5 captures × 2000 IDs | < 1 s | 3 ms |
 | key press to redraw on the 1 GB capture | < 50 ms | 14 ms worst (playback at max speed), otherwise below 3 ms |
+| a signal edit replotted in the Signals view, 1 GB capture, message with 503 000 frames | < 50 ms | 26–32 ms, 38 ms worst (histogram of 15 signals) |
 
 Work that grows with the size of a capture (parsing, filtering the Trace by
 payload, J1939 analysis, splitting by interface, exporting a log) runs on
 worker threads once a capture exceeds 100 000 frames, so the UI stays live.
+The graphs of the Signals view instead read a bounded number of frames per
+redraw (all of them for anything but very busy messages in very long
+captures), each once for all the signals on screen.
 
 ## Development
 
@@ -364,3 +479,7 @@ cargo run --release -p cantilever --example bench_ui -- big.log
   views; transmitting frames is out of scope.
 * ISO-TP, UDS, CANopen; log formats other than candump (ASC, BLF, TRC, PCAP).
 * Annotating reassembled J1939 transport payloads (they are display-only).
+* In the Signals view: several captures in one graph (one at a time, `{` `}`
+  switch), and types other than integers, flags and floats (no BCD or text).
+  A float always has a sign bit, a binary exponent and the IEEE 754 bias;
+  floats built another way are not read.

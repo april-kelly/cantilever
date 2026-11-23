@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare                                                                  project: untitled*
+ cantilever  1 Playback   2 Compare   3 Signals                                                      project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                              sort: ID ┌ Inspector ─────────────────────────┐
 ┌ Messages (live state) · brake ─────────────────────────────────────────────────┐│ 0x1A0 BrakeStatus                  │
 │  ID       Name           Count     Hz DLC Data                    Decoded      ││ tags: brake                        │
@@ -12,13 +12,14 @@ expression: h.screen()
 │  3E8      ?     ┃ Start bit         8                                                              ┃                 │
 │  0CF00400 ?     ┃ Length            8                                                              ┃                 │
 │  18FEF100 ?     ┃ Byte order         Intel  Motorola                                               ┃                 │
-│                 ┃ Signed            [ ] no                                                         ┃0 Hz · DLC 8     │
-│                 ┃ Factor            0.5                                                            ┃± 112 µs         │
-│                 ┃ Offset            0                                                              ┃5 bits change    │
-│                 ┃ Minimum                                                                          ┃                 │
-│                 ┃ Maximum                                                                          ┃0 Hz · DLC 8     │
-│                 ┃ Unit              %                                                              ┃± 110 µs         │
-│                 ┃ Value table                                                                      ┃6 bits change    │
+│                 ┃ Type               unsigned  signed  float                                       ┃0 Hz · DLC 8     │
+│                 ┃ Float exponent                                                                   ┃± 112 µs         │
+│                 ┃ Factor            0.5                                                            ┃5 bits change    │
+│                 ┃ Offset            0                                                              ┃                 │
+│                 ┃ Minimum                                                                          ┃0 Hz · DLC 8     │
+│                 ┃ Maximum                                                                          ┃± 110 µs         │
+│                 ┃ Unit              %                                                              ┃6 bits change    │
+│                 ┃ Value table                                                                      ┃                 │
 │                 ┃ Multiplex                                                                        ┃                 │
 │                 ┃ Receivers                                                                        ┃                 │
 │                 ┃ SPN                                                                              ┃                 │
@@ -26,11 +27,10 @@ expression: h.screen()
 │                 ┃ Export            [x] yes                                                        ┃                 │
 │                 ┃ Description                                                                      ┃                 │
 │                 ┃ bits: byte 1 bit 0 (LSB) … byte 1 bit 7 (MSB) · payload 01 B4 00 95 00 FF 00 4C  ┃                 │
-│                 ┃ ▸ Intel = 90 % (raw 180)    Motorola = 90 % (raw 180)                            ┃                 │
-│                 ┃ DBC identifier                                                                   ┃ke a rolling     │
+│                 ┃ ▸ Intel = 90 % (raw 180)    Motorola = 90 % (raw 180)                            ┃ke a rolling     │
+│                 ┃ DBC identifier                                                                   ┃                 │
 │                 ┃ ↑↓ fields · Enter save · Esc cancel                                              ┃                 │
 │                 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                 │
-│                                                                                ││                                    │
 └────────────────────────────────────────────────────────────────────────────────┘│                                    │
 ┌ Transport ─────────────────────────────────────────────────────────────────────┐│                                    │
 │ ⏸ PAUSED  x1    00:03.000 / 00:04.998  ━━━━━━━━━━━━━━━━━━━━━━━●─────────────── ││                                    │

@@ -44,6 +44,8 @@ BO_ 201 EngineData: 8 ECM
 BO_ 291 FdBlob: 64 Vector__XXX
  SG_ Tail : 504|8@1+ (1,0) [0|0] "" Vector__XXX
  SG_ Wide : 71|64@0+ (1,0) [0|0] "" Vector__XXX
+ SG_ Volts : 128|32@1- (0.001,0) [0|0] "V" Vector__XXX
+ SG_ Energy : 199|64@0- (1,0) [0|0] "" Vector__XXX
 
 BO_ 416 BrakeStatus: 8 ABS
  SG_ PedalPos : 8|8@1+ (0.4,0) [0|100] "%" ECM,Dash
@@ -124,3 +126,5 @@ BA_ "CantileverSigConfidence" SG_ 416 PedalPos 1;
 BA_ "CantileverSigConfidence" SG_ 416 State 3;
 BA_ "SPN" SG_ 2566844672 WheelBasedSpeed 84;
 VAL_ 416 State 3 "Fault" 1 "On" 0 "Off" ;
+SIG_VALTYPE_ 291 Volts : 1;
+SIG_VALTYPE_ 291 Energy : 2;

@@ -49,6 +49,7 @@ actions! {
     Save => "save", "Save the project";
     ViewPlayback => "view-playback", "Switch to the Playback view";
     ViewCompare => "view-compare", "Switch to the Compare view";
+    ViewSignals => "view-signals", "Switch to the Signals view";
     FocusNext => "focus-next", "Focus the next pane";
     FocusPrev => "focus-prev", "Focus the previous pane";
     Open => "open", "Open captures or a project, or import a DBC";
@@ -77,6 +78,32 @@ actions! {
     ApplyToPgn => "apply-to-pgn", "Copy the annotation to every ID with this PGN";
     ToggleJ1939 => "j1939-columns", "Show or hide J1939 columns";
     GroupByPgn => "group-pgn", "Group / compare by PGN";
+    SignalAdd => "signal-add", "Add a signal after this one (or from this byte)";
+    SignalDuplicate => "signal-duplicate", "Copy the signal in place, to try another reading";
+    SignalDelete => "signal-delete", "Delete the signal";
+    SignalSplit => "signal-split", "Split into one-bit flags";
+    SignalLeft => "signal-left", "Move the signal one bit left";
+    SignalRight => "signal-right", "Move the signal one bit right";
+    SignalUp => "signal-up", "Move the signal one byte earlier";
+    SignalDown => "signal-down", "Move the signal one byte later";
+    SignalNarrow => "signal-narrow", "One bit narrower";
+    SignalWiden => "signal-widen", "One bit wider";
+    SignalNarrowByte => "signal-narrow-byte", "Narrower, to the byte";
+    SignalWidenByte => "signal-widen-byte", "Wider, to the byte";
+    SignalOrder => "signal-order", "Swap Intel / Motorola byte order";
+    SignalType => "signal-type", "Next type: uint, int, float, bit";
+    SignalTypeBack => "signal-type-back", "Previous type";
+    SignalExponentWiden => "signal-exponent-widen", "A float's exponent one bit wider (below 32 bits)";
+    SignalExponentNarrow => "signal-exponent-narrow", "A float's exponent one bit narrower";
+    SignalScale => "signal-scale", "Set the scale factor";
+    SignalOffset => "signal-offset", "Set the offset";
+    SignalUnit => "signal-unit", "Set the unit";
+    SignalRename => "signal-rename", "Name the signal";
+    SignalExport => "signal-export", "Toggle whether the signal is exported";
+    GraphType => "graph", "Next graph: line, histogram, waterfall";
+    ZoomIn => "zoom-in", "Zoom the time axis in around the playhead";
+    ZoomOut => "zoom-out", "Zoom the time axis out";
+    ToggleRaw => "raw-bytes", "Show or hide the bytes no signal covers";
     TogglePlay => "play-pause", "Play or pause";
     Stop => "stop", "Stop and rewind";
     SpeedUp => "speed-up", "Faster";
@@ -122,6 +149,7 @@ pub enum Context {
     Global,
     Playback,
     Compare,
+    Signals,
 }
 
 impl Context {
@@ -130,6 +158,7 @@ impl Context {
             Context::Global => "global",
             Context::Playback => "playback",
             Context::Compare => "compare",
+            Context::Signals => "signals",
         }
     }
 
@@ -138,6 +167,7 @@ impl Context {
             "global" => Some(Context::Global),
             "playback" => Some(Context::Playback),
             "compare" => Some(Context::Compare),
+            "signals" => Some(Context::Signals),
             _ => None,
         }
     }
@@ -281,6 +311,7 @@ const DEFAULTS: &[(Context, &str, Action)] = {
         (Global, "ctrl-s", Save),
         (Global, "1", ViewPlayback),
         (Global, "2", ViewCompare),
+        (Global, "3", ViewSignals),
         (Global, "tab", FocusNext),
         (Global, "backtab", FocusPrev),
         (Global, "o", Open),
@@ -352,6 +383,50 @@ const DEFAULTS: &[(Context, &str, Action)] = {
         (Compare, "l", ColumnRight),
         (Compare, "home", Top),
         (Compare, "end", Bottom),
+        // Signals: lower case and - + work in bits, upper case and [ ] in bytes.
+        (Signals, "a", SignalAdd),
+        (Signals, "c", SignalDuplicate),
+        (Signals, "x", SignalDelete),
+        (Signals, "delete", SignalDelete),
+        (Signals, "b", SignalSplit),
+        (Signals, "H", SignalLeft),
+        (Signals, "shift-left", SignalLeft),
+        (Signals, "L", SignalRight),
+        (Signals, "shift-right", SignalRight),
+        (Signals, "K", SignalUp),
+        (Signals, "shift-up", SignalUp),
+        (Signals, "J", SignalDown),
+        (Signals, "shift-down", SignalDown),
+        (Signals, "-", SignalNarrow),
+        (Signals, "+", SignalWiden),
+        (Signals, "=", SignalWiden),
+        (Signals, "[", SignalNarrowByte),
+        (Signals, "]", SignalWidenByte),
+        (Signals, "o", SignalOrder),
+        (Signals, "t", SignalType),
+        (Signals, "T", SignalTypeBack),
+        (Signals, "f", SignalExponentWiden),
+        (Signals, "F", SignalExponentNarrow),
+        (Signals, "s", SignalScale),
+        (Signals, "O", SignalOffset),
+        (Signals, "U", SignalUnit),
+        (Signals, "n", SignalRename),
+        (Signals, "e", SignalExport),
+        (Signals, "g", GraphType),
+        (Signals, "z", ZoomIn),
+        (Signals, "Z", ZoomOut),
+        (Signals, "r", ToggleRaw),
+        (Signals, "left", SeekBack),
+        (Signals, "right", SeekFwd),
+        (Signals, "home", SeekStart),
+        (Signals, "end", SeekEnd),
+        (Signals, ",", StepBack),
+        (Signals, ".", StepFwd),
+        (Signals, "<", StepKeyBack),
+        (Signals, ">", StepKeyFwd),
+        (Signals, "0", Stop),
+        (Signals, "}", NextCapture),
+        (Signals, "{", PrevCapture),
     ]
 };
 
@@ -379,8 +454,9 @@ impl Keymap {
     pub fn with_overrides(overrides: &[(String, String, String)]) -> Result<Keymap, String> {
         let mut keymap = Keymap::default();
         for (ctx, key, action) in overrides {
-            let context = Context::from_name(ctx)
-                .ok_or_else(|| format!("unknown key context `{ctx}` (expected global, playback or compare)"))?;
+            let context = Context::from_name(ctx).ok_or_else(|| {
+                format!("unknown key context `{ctx}` (expected global, playback, compare or signals)")
+            })?;
             let chord = Chord::parse(key)?;
             if action == "none" {
                 keymap.map.remove(&(context, chord));
@@ -413,10 +489,23 @@ impl Keymap {
 
     /// All bindings of a context as `(keys, action)`, in action order.
     pub fn bindings(&self, context: Context) -> Vec<(String, Action)> {
+        self.listed(context, context)
+    }
+
+    /// The global bindings that work in `context`: those whose key the
+    /// context does not use for something of its own.
+    pub fn global_bindings(&self, context: Context) -> Vec<(String, Action)> {
+        self.listed(context, Context::Global)
+    }
+
+    /// Bindings of `of`, leaving out keys that `shadow` binds itself (a
+    /// context never shadows its own keys).
+    fn listed(&self, shadow: Context, of: Context) -> Vec<(String, Action)> {
         Action::ALL
             .iter()
             .filter_map(|&a| {
-                let keys = self.keys_for(context, a);
+                let mut keys = self.keys_for(of, a);
+                keys.retain(|k| shadow == of || !self.map.contains_key(&(shadow, *k)));
                 (!keys.is_empty()).then(|| (keys.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(" "), a))
             })
             .collect()
@@ -484,6 +573,25 @@ mod tests {
         assert_eq!(km.lookup(Context::Playback, key("l")), Some(Action::ToggleLoop));
         assert_eq!(km.hint(Context::Playback, Action::TogglePlay).as_deref(), Some("Space"));
         assert_eq!(km.hint(Context::Playback, Action::SeekBackBig).as_deref(), Some("Shift-←"));
+        // What a view shadows is not listed among the keys that work everywhere.
+        let global = |ctx: Context| -> Vec<Action> { km.global_bindings(ctx).into_iter().map(|(_, a)| a).collect() };
+        assert!(global(Context::Playback).contains(&Action::Open) && global(Context::Playback).contains(&Action::Tag));
+        assert!(!global(Context::Signals).contains(&Action::Open) && !global(Context::Signals).contains(&Action::Tag));
+        assert!(global(Context::Signals).contains(&Action::Undo) && global(Context::Signals).contains(&Action::Help));
+        assert_eq!(km.bindings(Context::Global).len(), global(Context::Compare).len(), "Compare shadows no global key");
+        // A view's own list has all of its keys, also those that mean something else elsewhere.
+        let own = km.bindings(Context::Signals);
+        assert!(own.iter().any(|(k, a)| *a == Action::SignalDown && k == "J Shift-↓"), "{own:?}");
+        assert!(own.iter().any(|(k, a)| *a == Action::SignalType && k == "t"), "{own:?}");
+        // The Signals view reuses letters that mean something else elsewhere.
+        assert_eq!(km.lookup(Context::Signals, key("o")), Some(Action::SignalOrder));
+        assert_eq!(km.lookup(Context::Playback, key("o")), Some(Action::Open));
+        assert_eq!(km.lookup(Context::Signals, key("J")), Some(Action::SignalDown));
+        assert_eq!(km.lookup(Context::Signals, key("shift-down")), Some(Action::SignalDown));
+        assert_eq!(km.lookup(Context::Signals, key("+")), km.lookup(Context::Signals, key("=")));
+        assert_eq!(km.lookup(Context::Signals, key("u")), Some(Action::Undo), "undo stays one key away");
+        assert_eq!(km.lookup(Context::Signals, key("space")), Some(Action::TogglePlay));
+        assert_eq!(km.lookup(Context::Compare, key("3")), Some(Action::ViewSignals));
         assert!(km.bindings(Context::Playback).iter().any(|(k, a)| *a == Action::StepFwd && k == "."));
     }
 

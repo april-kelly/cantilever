@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use cantilever_core::frame::MessageKey;
 use cantilever_core::project::{
-    ByteOrder, Colour, Confidence, DbcEncoding, ExportScope, Multiplex, SavedFilter, SignalAnnotation,
-    is_valid_identifier, sanitize_identifier,
+    ByteOrder, Colour, Confidence, DbcEncoding, ExportScope, FLOAT_LENGTHS_TEXT, FloatFormat, Multiplex, SavedFilter,
+    SignalAnnotation, is_valid_identifier, sanitize_identifier,
 };
 use cantilever_core::signal;
 use cantilever_core::stats::BitMask;
@@ -339,6 +339,14 @@ impl App {
                 });
                 self.commit("note", edit);
                 Ok(())
+            }
+            PromptKind::Signal { key, row, field } => {
+                let result = self.set_signal_field(key, row, field, text);
+                if result.is_err() && field == crate::signals::SignalField::Name {
+                    // Offer the sanitised form for a second Enter.
+                    p.input.set(&sanitize_identifier(text));
+                }
+                result
             }
         }
     }
@@ -1120,19 +1128,7 @@ fn toggle_order(f: &mut Form) {
         let dbc: u16 = f.text("start").parse().ok()?;
         let length: u16 = f.text("length").parse().ok().filter(|l| (1..=64).contains(l))?;
         let start = signal::from_dbc_start_bit(dbc, length, old)?;
-        let mask = signal::signal_mask(start, length, old)?;
-        let whole_bytes = length.is_multiple_of(8) && mask.iter().all(|b| mask.byte(b / 8) == 0xFF);
-        let new_start = if whole_bytes {
-            let first = mask.iter().next()? / 8;
-            let last = mask.iter().last()? / 8;
-            match new {
-                ByteOrder::Intel => (first * 8) as u16,
-                ByteOrder::Motorola => (last * 8) as u16,
-            }
-        } else {
-            start
-        };
-        signal::dbc_start_bit(new_start, length, new)
+        signal::dbc_start_bit(signal::reordered(start, length, old)?, length, new)
     })();
     f.toggle_choice("order");
     if let Some(dbc) = layout {
@@ -1217,7 +1213,20 @@ pub fn signal_from_form(
     sig.start_bit = start;
     sig.length = length;
     sig.byte_order = order;
-    sig.signed = f.flag("signed");
+    sig.signed = f.choice("type") == 1;
+    sig.float = f.choice("type") == 2;
+    if !sig.has_valid_width() {
+        return Err(("length", format!("a float is {FLOAT_LENGTHS_TEXT} bits long")));
+    }
+    // Only a float shorter than 32 bits has an exponent to choose; for anything else the field says nothing.
+    let exponents = FloatFormat::exponents(length).filter(|range| sig.float && range.start() != range.end());
+    sig.exponent_bits = match (f.text("exponent").as_str(), exponents) {
+        ("", _) | (_, None) => None,
+        (text, Some(range)) => Some(text.parse::<u8>().ok().filter(|e| range.contains(e)).ok_or_else(|| {
+            ("exponent", format!("the exponent of a {length}-bit float has {} to {} bits", range.start(), range.end()))
+        })?),
+    };
+    sig.tidy();
     sig.factor = number("factor")?;
     sig.offset = number("offset")?;
     sig.min = optional("min")?;
@@ -1258,7 +1267,8 @@ mod tests {
                 Field::text("start", "", start, ""),
                 Field::text("length", "", length, ""),
                 Field::choice("order", "", &["Intel", "Motorola"], motorola as usize, ""),
-                Field::flag("signed", "", false, ""),
+                Field::choice("type", "", &["unsigned", "signed", "float"], 0, ""),
+                Field::text("exponent", "", "", ""),
                 Field::text("factor", "", "1", ""),
                 Field::text("offset", "", "0", ""),
                 Field::text("min", "", "", ""),
@@ -1325,6 +1335,27 @@ mod tests {
         check(&|f| f.set_text("name", "2 fast"), "name");
         check(&|f| f.set_text("length", "0"), "length");
         check(&|f| f.set_text("length", "65"), "length");
+        // A 9-bit float: two presses on the type take it from unsigned to float.
+        check(
+            &|f| {
+                f.set_text("length", "9");
+                f.toggle_choice("type");
+                f.toggle_choice("type");
+            },
+            "length",
+        );
+        // The 8 bits the form starts with can be a float, with an exponent of 2 to 6 bits.
+        for (exponent, ok) in [("", true), ("2", true), ("6", true), ("7", false), ("1", false), ("four", false)] {
+            let mut f = form("0", "8", false);
+            f.toggle_choice("type");
+            f.toggle_choice("type");
+            f.set_text("exponent", exponent);
+            let result = signal_from_form(&f, None);
+            assert_eq!(result.is_ok(), ok, "exponent `{exponent}`");
+            if let Err((field, message)) = result {
+                assert_eq!((field, message.as_str()), ("exponent", "the exponent of a 8-bit float has 2 to 6 bits"));
+            }
+        }
         check(&|f| f.set_text("start", "-1"), "start");
         check(&|f| f.set_text("factor", "abc"), "factor");
         check(&|f| f.set_text("offset", "inf"), "offset");
@@ -1360,6 +1391,31 @@ mod tests {
         assert_eq!(s.confidence, Confidence::Guess);
         assert_eq!(s.description.as_deref(), Some("pedal"));
         assert!(s.export);
+        assert!(!s.signed && !s.float);
+        // The type: signed, then a float of the same eight bits.
+        f.toggle_choice("type");
+        assert!(signal_from_form(&f, None).unwrap().signed);
+        f.toggle_choice("type");
+        let s = signal_from_form(&f, None).unwrap();
+        assert!(s.float && !s.signed);
+        assert_eq!((s.length, s.exponent_bits), (8, None));
+        // A short float can have its exponent chosen; the usual 5 bits are not written down.
+        f.set_text("length", "12");
+        f.set_text("exponent", "4");
+        let s = signal_from_form(&f, None).unwrap();
+        assert_eq!(s.float_format().map(|x| (x.exponent(), x.fraction())), Some((4, 7)));
+        assert_eq!(s.exponent_bits, Some(4));
+        f.set_text("exponent", "5");
+        assert_eq!(signal_from_form(&f, None).unwrap().exponent_bits, None);
+        // Single precision has no choice, and neither has an integer: what the field says is dropped.
+        f.set_text("exponent", "4");
+        f.set_text("length", "32");
+        let s = signal_from_form(&f, None).unwrap();
+        assert_eq!((s.float, s.exponent_bits), (true, None));
+        f.set_text("length", "12");
+        f.toggle_choice("type");
+        let s = signal_from_form(&f, None).unwrap();
+        assert_eq!((s.kind(), s.exponent_bits), (cantilever_core::project::SignalKind::Unsigned, None));
     }
 
     #[test]

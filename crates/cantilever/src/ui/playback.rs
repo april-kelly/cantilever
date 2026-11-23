@@ -741,7 +741,9 @@ fn draw_trace(frame: &mut Frame, app: &mut App, area: Rect, strip: usize, slots:
     }
 }
 
-fn draw_transport(frame: &mut Frame, app: &mut App, area: Rect, extents: u16) {
+/// The transport bar: play state, speed, time and the scrubber, with one
+/// extent bar for each of the first `extents` active captures.
+pub fn draw_transport(frame: &mut Frame, app: &mut App, area: Rect, extents: u16) {
     let theme = app.theme;
     let b = block(" Transport ".into(), false, &theme);
     let inner = b.inner(area);

@@ -1,7 +1,7 @@
 //! Material for cross-validating the DBC export against another implementation.
 //!
 //! Builds a randomised project (classic, extended and FD messages; Intel and
-//! Motorola, signed and unsigned, scaled and multiplexed signals), exports it
+//! Motorola, signed, unsigned and float, scaled and multiplexed signals), exports it
 //! as DBC, and records how cantilever itself decodes random payloads with those
 //! signals. `tools/cantools_check.py` then asks Python cantools to load the
 //! DBC and decode the same payloads; both must agree bit for bit.
@@ -68,12 +68,27 @@ fn json_opt_f64(v: Option<f64>) -> String {
     v.map_or("null".to_string(), |v| format!("{v:?}"))
 }
 
+/// A number the way Python's `json` reads it, including what float signals can decode to.
+fn json_f64(v: f64) -> String {
+    if v.is_nan() {
+        "NaN".to_string()
+    } else if v.is_infinite() {
+        if v > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
+    } else {
+        format!("{v:?}")
+    }
+}
+
 /// A random signal that fits `len` bytes and avoids the bits in `used`.
 fn random_signal(rng: &mut Rng, name: String, len: usize, used: &BitMask) -> Option<(SignalAnnotation, BitMask)> {
     let bits = (len * 8) as u64;
     for _ in 0..40 {
+        // Now and then an IEEE 754 single or double, where the message has room for one.
+        let float = bits >= 32 && rng.below(8) == 0;
         // Mostly short signals, sometimes up to the full 64 bits.
         let length = match rng.below(10) {
+            _ if float && bits >= 64 && rng.below(2) == 0 => 64,
+            _ if float => 32,
             0 => 1,
             1..=5 => 1 + rng.below(16),
             6..=8 => 1 + rng.below(32),
@@ -90,7 +105,8 @@ fn random_signal(rng: &mut Rng, name: String, len: usize, used: &BitMask) -> Opt
             continue;
         }
         let mut sig = SignalAnnotation::new(&name, start, length, order);
-        sig.signed = length > 1 && rng.below(3) == 0;
+        sig.float = float;
+        sig.signed = !float && length > 1 && rng.below(3) == 0;
         sig.factor = rng.pick(&FACTORS);
         sig.offset = rng.pick(&OFFSETS);
         if rng.below(2) == 0 {
@@ -103,7 +119,7 @@ fn random_signal(rng: &mut Rng, name: String, len: usize, used: &BitMask) -> Opt
         if rng.below(3) == 0 {
             sig.receivers = vec![rng.pick(&NODES).to_string()];
         }
-        if rng.below(4) == 0 {
+        if !float && rng.below(4) == 0 {
             sig.value_table.insert(0, "Off".to_string());
             sig.value_table.insert(1, "On \"quoted\"".to_string());
             if sig.signed {
@@ -198,11 +214,12 @@ fn main() -> ExitCode {
                     None => "null".to_string(),
                 };
                 format!(
-                    "{{\"name\":{},\"start\":{start},\"length\":{},\"byte_order\":\"{}\",\"signed\":{},\"scale\":{:?},\"offset\":{:?},\"min\":{},\"max\":{},\"unit\":{},\"receivers\":[{}],\"choices\":{{{}}},\"mux\":{mux}}}",
+                    "{{\"name\":{},\"start\":{start},\"length\":{},\"byte_order\":\"{}\",\"signed\":{},\"float\":{},\"scale\":{:?},\"offset\":{:?},\"min\":{},\"max\":{},\"unit\":{},\"receivers\":[{}],\"choices\":{{{}}},\"mux\":{mux}}}",
                     json_str(&s.name),
                     s.length,
                     if s.byte_order == ByteOrder::Intel { "little_endian" } else { "big_endian" },
                     s.signed,
+                    s.float,
                     s.factor,
                     s.offset,
                     json_opt_f64(s.min),
@@ -241,7 +258,8 @@ fn main() -> ExitCode {
                 .filter_map(|s| {
                     let d = signal::decode(&data, s)?;
                     values += 1;
-                    Some(format!("{}:{{\"raw\":\"{}\",\"value\":{:?}}}", json_str(&s.name), d.raw, d.value))
+                    // `raw` is the integer, or the bit pattern of a float.
+                    Some(format!("{}:{{\"raw\":\"{}\",\"value\":{}}}", json_str(&s.name), d.raw, json_f64(d.value)))
                 })
                 .collect();
             let hex: String = data.iter().map(|b| format!("{b:02X}")).collect();

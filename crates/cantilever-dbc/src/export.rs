@@ -11,8 +11,8 @@ use cantilever_core::Capture;
 use cantilever_core::frame::MessageKey;
 use cantilever_core::j1939::Name;
 use cantilever_core::project::{
-    ByteOrder, Confidence, ExportScope, MAX_IDENTIFIER_LEN, MessageAnnotation, Multiplex, Project, Protocol,
-    SignalAnnotation, is_valid_identifier, sanitize_identifier, unique_name,
+    ByteOrder, Confidence, ExportScope, FLOAT_LENGTHS_TEXT, MAX_IDENTIFIER_LEN, MessageAnnotation, Multiplex, Project,
+    Protocol, SignalAnnotation, is_valid_identifier, sanitize_identifier, unique_name,
 };
 use cantilever_core::signal;
 
@@ -32,6 +32,10 @@ pub const ATTR_SPN: &str = "SPN";
 pub const ATTR_STATION_ADDRESS: &str = "NmStationAddress";
 /// Placeholder node name used by DBC for "nobody".
 pub const NO_NODE: &str = "Vector__XXX";
+
+/// The widths of the floats a DBC file can declare: IEEE 754 single and
+/// double precision (`SIG_VALTYPE_` 1 and 2).
+pub const DBC_FLOAT_LENGTHS: [u16; 2] = [32, 64];
 
 /// Values of the `VFrameFormat` enum, by index (Vector convention).
 pub const FRAME_FORMATS: [&str; 16] = [
@@ -439,6 +443,37 @@ pub fn export(input: &ExportInput) -> Result<Exported, Box<ExportReport>> {
                 );
                 continue;
             }
+            if !sig.has_valid_width() {
+                issue(
+                    &mut report,
+                    Severity::Error,
+                    Some(key),
+                    sname,
+                    format!("a float signal is {FLOAT_LENGTHS_TEXT} bits long, not {}", sig.length),
+                );
+                continue;
+            }
+            // SIG_VALTYPE_ knows single and double precision and nothing else, and
+            // as an integer the signal would mean something it does not.
+            if sig.float && !DBC_FLOAT_LENGTHS.contains(&sig.length) {
+                issue(
+                    &mut report,
+                    Severity::Warning,
+                    Some(key),
+                    sname,
+                    format!("DBC files have floats of 32 and 64 bits only; this {}-bit float is left out", sig.length),
+                );
+                continue;
+            }
+            if sig.float && !sig.value_table.is_empty() {
+                issue(
+                    &mut report,
+                    Severity::Warning,
+                    Some(key),
+                    sname,
+                    "a value table names integers; other tools may ignore it on a float signal".into(),
+                );
+            }
             let Some(start) = signal::dbc_start_bit(sig.start_bit, sig.length, sig.byte_order) else {
                 issue(
                     &mut report,
@@ -643,7 +678,8 @@ fn render(p: &Project, nodes: &Nodes, messages: &[OutMessage], j1939: bool) -> S
                 s.start,
                 s.sig.length,
                 if s.sig.byte_order == ByteOrder::Intel { 1 } else { 0 },
-                if s.sig.signed { '-' } else { '+' },
+                // Floats are written as signed, as CANdb++ does.
+                if s.sig.signed || s.sig.float { '-' } else { '+' },
                 num(s.sig.factor),
                 num(s.sig.offset),
                 num(s.sig.min.unwrap_or(0.0)),
@@ -823,6 +859,14 @@ fn render(p: &Project, nodes: &Nodes, messages: &[OutMessage], j1939: bool) -> S
                 let _ = write!(o, " {v} \"{}\"", esc(&one_line(label)));
             }
             o.push_str(" ;\n");
+        }
+    }
+
+    // Floating-point signals: 1 = IEEE single, 2 = IEEE double.
+    for m in messages {
+        for s in m.signals.iter().filter(|s| s.sig.float) {
+            let _ =
+                writeln!(o, "SIG_VALTYPE_ {} {} : {};", dbc_id(m.key), s.name, if s.sig.length == 64 { 2 } else { 1 });
         }
     }
     o

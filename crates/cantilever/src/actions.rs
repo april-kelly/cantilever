@@ -27,6 +27,7 @@ use crate::popup::{
     Bits, ColourTarget, Confirm, ConfirmAction, Field, Form, FormKind, LineKind, Mark, Merge, PickItem, Picker,
     PickerKind, Popup, PromptKind, TextEdit, TextTarget,
 };
+use crate::signals::{GraphKind, SigRow, SignalField};
 use crate::ui::bits::BitSel;
 use crate::util::{
     TimeSpec, expand_home, fmt_offset, fmt_time, is_dbc, is_project, parse_bitrate, parse_offset, parse_time,
@@ -59,6 +60,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("export compare <file.csv>", "write the comparison table as CSV"),
     ("export log <file>", "write the current capture as a candump log"),
     ("import dbc <file>", "merge a DBC file into the project"),
+    ("graph line|histogram|waterfall|auto", "choose the graph of the Signals view for this message"),
     ("protocol raw|j1939", "choose how 29-bit IDs are interpreted"),
     ("compare-by id|pgn", "match comparison rows by full ID or by PGN"),
     ("names <file.csv>", "load PGN/SPN names"),
@@ -82,6 +84,7 @@ impl App {
         match self.view {
             View::Playback => Context::Playback,
             View::Compare => Context::Compare,
+            View::Signals => Context::Signals,
         }
     }
 
@@ -102,6 +105,7 @@ impl App {
             return;
         }
         match self.view {
+            View::Signals => self.move_signal_cursor(delta),
             View::Compare => {
                 let rows = self.compare_rows();
                 let Some(table) = &self.compare.table else { return };
@@ -143,6 +147,10 @@ impl App {
     }
 
     fn cycle_focus(&mut self, forward: bool) {
+        // The Signals view is one pane.
+        if self.view == View::Signals {
+            return;
+        }
         let strips = if self.view == View::Playback { self.strips().len().max(1) } else { 1 };
         let mut order: Vec<Focus> = (0..strips).map(Focus::Main).collect();
         if self.inspector.visible {
@@ -181,6 +189,7 @@ impl App {
                     self.move_rows(0);
                 }
             }
+            ViewSignals => self.enter_signals(),
             FocusNext => self.cycle_focus(true),
             FocusPrev => self.cycle_focus(false),
             Open => self.open_capture_prompt(),
@@ -190,6 +199,8 @@ impl App {
                 self.popups.push(Popup::prompt("Filter", "", &current, PromptKind::Filter));
             }
             Command => self.popups.push(Popup::prompt(":", "", "", PromptKind::Command)),
+            // The Signals view has no Inspector to show or hide.
+            ToggleInspector if self.view == View::Signals => {}
             ToggleInspector => {
                 self.inspector.visible = !self.inspector.visible;
                 if !self.inspector.visible && self.focus == Focus::Inspector {
@@ -232,6 +243,7 @@ impl App {
                     let by = if self.compare.by == CompareBy::Id { CompareBy::Pgn } else { CompareBy::Id };
                     self.set_compare_by(by);
                 }
+                View::Signals => {}
             },
             TogglePlay => {
                 if self.engine.source_count() == 0 {
@@ -303,10 +315,12 @@ impl App {
                     self.compare.reverse = false;
                     self.info(format!("Sorted by {}", self.compare.sort.name()));
                 }
+                View::Signals => {}
             },
             ReverseSort => match self.view {
                 View::Playback => self.playback.reverse = !self.playback.reverse,
                 View::Compare => self.compare.reverse = !self.compare.reverse,
+                View::Signals => {}
             },
             ToggleStatic => {
                 self.playback.hide_static = !self.playback.hide_static;
@@ -325,6 +339,8 @@ impl App {
             }
             AlignEvent => self.align_event(),
             ToggleFold => self.toggle_fold(),
+            NextCapture if self.view == View::Signals => self.cycle_signals_capture(1),
+            PrevCapture if self.view == View::Signals => self.cycle_signals_capture(-1),
             NextCapture => self.cycle_capture(1),
             PrevCapture => self.cycle_capture(-1),
             SetReference => {
@@ -347,12 +363,49 @@ impl App {
             ColumnRight => {
                 self.compare.col = (self.compare.col + 1).min(self.compare.table_slots.len().saturating_sub(1));
             }
+            GraphType => self.cycle_graph(),
+            ZoomIn => self.zoom_signals(true),
+            ZoomOut => self.zoom_signals(false),
+            ToggleRaw => {
+                self.signals.hide_raw = !self.signals.hide_raw;
+                self.sync_signals();
+                self.info(if self.signals.hide_raw {
+                    "Bytes without a signal are hidden"
+                } else {
+                    "Showing the bytes that change and have no signal yet"
+                });
+            }
+            SignalAdd => self.add_signal(),
+            SignalDuplicate => self.duplicate_signal(),
+            SignalDelete => self.delete_signal_row(),
+            SignalSplit => self.split_signal(),
+            SignalLeft => self.move_signal(-1, 0),
+            SignalRight => self.move_signal(1, 0),
+            SignalUp => self.move_signal(0, -1),
+            SignalDown => self.move_signal(0, 1),
+            SignalNarrow => self.resize_signal(-1, false),
+            SignalWiden => self.resize_signal(1, false),
+            SignalNarrowByte => self.resize_signal(-1, true),
+            SignalWidenByte => self.resize_signal(1, true),
+            SignalOrder => self.swap_signal_order(),
+            SignalType => self.cycle_signal_kind(true),
+            SignalTypeBack => self.cycle_signal_kind(false),
+            SignalExponentWiden => self.step_float_exponent(1),
+            SignalExponentNarrow => self.step_float_exponent(-1),
+            SignalScale => self.open_signal_prompt(SignalField::Scale),
+            SignalOffset => self.open_signal_prompt(SignalField::Offset),
+            SignalUnit => self.open_signal_prompt(SignalField::Unit),
+            SignalRename => self.open_signal_prompt(SignalField::Name),
+            SignalExport => self.toggle_signal_row_export(),
         }
     }
 
     fn cancel(&mut self) {
         if self.view == View::Compare && self.compare.detail.is_some() {
             self.compare.detail = None;
+        } else if self.view == View::Signals && self.signals.zoom > 0 {
+            self.signals.zoom = 0;
+            self.info("Showing the whole capture");
         } else if self.focus == Focus::Inspector {
             self.focus = Focus::Main(0);
         } else if !self.marked.is_empty() {
@@ -379,6 +432,7 @@ impl App {
                 }
             }
             View::Compare => self.open_detail(),
+            View::Signals => self.open_signal_action(),
         }
     }
 
@@ -768,7 +822,12 @@ impl App {
             .collect()
     }
 
+    /// The signal or note an action refers to: the one under the Inspector's
+    /// cursor, or the signal under the cursor of the Signals view.
     fn inspector_item(&self) -> Option<InspectorItem> {
+        if self.view == View::Signals {
+            return self.signals_signal().map(InspectorItem::Signal);
+        }
         (self.focus == Focus::Inspector).then(|| self.inspector_items().get(self.inspector.cursor).copied()).flatten()
     }
 
@@ -961,12 +1020,17 @@ impl App {
         }
     }
 
-    /// `S`: edit the signal under the Inspector cursor, create one from the
-    /// diff view's bit selection, or start a blank one.
+    /// `S`: edit the signal under the cursor (of the Inspector or the
+    /// Signals view), create one from the diff view's bit selection or a raw
+    /// byte of the Signals view, or start a blank one.
     fn open_signal_action(&mut self) {
         let Some(key) = self.need_selection() else { return };
         if let Some(InspectorItem::Signal(i)) = self.inspector_item() {
             self.open_signal_form(key, Some(i), None);
+            return;
+        }
+        if let (View::Signals, Some(SigRow::Byte(b))) = (self.view, self.signals_row()) {
+            self.new_signal(key, (b * 8) as u16, 8, self.config.default_byte_order);
             return;
         }
         let from_detail = (self.view == View::Compare).then_some(self.compare.detail.as_ref()).flatten().map(|d| {
@@ -989,7 +1053,8 @@ impl App {
     pub fn open_signal_form(&mut self, key: MessageKey, index: Option<usize>, template: Option<SignalAnnotation>) {
         let existing = index.and_then(|i| self.project.annotation(key).and_then(|m| m.signals.get(i)).cloned());
         let Some(sig) = existing.or(template) else { return };
-        let opt = |v: Option<f64>| v.map(signal::format_number).unwrap_or_default();
+        // Exact, so that a field left alone gives back the number it showed.
+        let opt = |v: Option<f64>| v.map(signal::format_exact).unwrap_or_default();
         let dbc_start = signal::dbc_start_bit(sig.start_bit, sig.length, sig.byte_order).unwrap_or(sig.start_bit);
         let values: Vec<String> = sig.value_table.iter().map(|(k, v)| format!("{k}={v}")).collect();
         let fields = vec![
@@ -1008,9 +1073,21 @@ impl App {
                 (sig.byte_order == ByteOrder::Motorola) as usize,
                 "o or Space toggles (Alt-o from any field)",
             ),
-            Field::flag("signed", "Signed", sig.signed, "Space toggles"),
-            Field::text("factor", "Factor", &signal::format_number(sig.factor), ""),
-            Field::text("offset", "Offset", &signal::format_number(sig.offset), ""),
+            Field::choice(
+                "type",
+                "Type",
+                &["unsigned", "signed", "float"],
+                if sig.float { 2 } else { sig.signed as usize },
+                "Space changes; a float is 8, 10, 12, 14, 16, 32 or 64 bits long",
+            ),
+            Field::text(
+                "exponent",
+                "Float exponent",
+                &sig.exponent_bits.map(|e| e.to_string()).unwrap_or_default(),
+                "bits of the exponent of a float shorter than 32 bits; empty means 5",
+            ),
+            Field::text("factor", "Factor", &signal::format_exact(sig.factor), ""),
+            Field::text("offset", "Offset", &signal::format_exact(sig.offset), ""),
             Field::text("min", "Minimum", &opt(sig.min), "optional"),
             Field::text("max", "Maximum", &opt(sig.max), "optional"),
             Field::text("unit", "Unit", sig.unit.as_deref().unwrap_or(""), "optional"),
@@ -1497,11 +1574,24 @@ impl App {
         let ctx = self.context();
         let (name, own) = match ctx {
             Context::Compare => ("Compare view", Context::Compare),
+            Context::Signals => ("Signals view (the selected message, plotted)", Context::Signals),
             _ => ("Playback view", Context::Playback),
         };
         lines.push((LineKind::Heading, name.to_string()));
         for (keys, action) in self.keymap.bindings(own) {
             lines.push((LineKind::Binding, format!("{keys}\t{}", action.describe())));
+        }
+        if ctx == Context::Signals {
+            for (k, d) in [
+                ("↑ ↓", "select a signal, or a byte without one (any edit makes it one)"),
+                ("Enter / S", "all properties of the signal in one dialog"),
+                ("d", "describe the signal"),
+                ("B", "bit inspector: select bits, then S makes a signal of them"),
+                ("u / Ctrl-r", "undo / redo: every change here is one step"),
+                ("Esc", "show the whole capture again"),
+            ] {
+                lines.push((LineKind::Binding, format!("{k}\t{d}")));
+            }
         }
         if ctx == Context::Compare {
             lines.push((LineKind::Heading, "Message diff (Enter on a row)".into()));
@@ -1519,7 +1609,7 @@ impl App {
             }
         }
         lines.push((LineKind::Heading, "Everywhere".into()));
-        for (keys, action) in self.keymap.bindings(Context::Global) {
+        for (keys, action) in self.keymap.global_bindings(own) {
             lines.push((LineKind::Binding, format!("{keys}\t{}", action.describe())));
         }
         lines.push((LineKind::Heading, "Inspector (Tab to focus)".into()));
@@ -1762,6 +1852,17 @@ impl App {
                     return Err("usage: :import dbc <file>".into());
                 }
                 self.import_dbc(&expand_home(args[1]))?;
+            }
+            "graph" => {
+                self.sel_key.ok_or("select a message first")?;
+                let kind = match args.first().copied() {
+                    Some("auto") => None,
+                    Some(name) => {
+                        Some(GraphKind::from_name(name).ok_or("usage: :graph line|histogram|waterfall|auto")?)
+                    }
+                    None => return Err("usage: :graph line|histogram|waterfall|auto".into()),
+                };
+                self.set_graph(kind);
             }
             "protocol" => {
                 let protocol = match args.first().copied() {

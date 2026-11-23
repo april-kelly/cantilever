@@ -101,6 +101,7 @@ fn detail_key(app: &mut App, key: KeyEvent) -> bool {
                         | Action::Save
                         | Action::Quit
                         | Action::ViewPlayback
+                        | Action::ViewSignals
                         | Action::TogglePlay
                         | Action::Export
                 )
@@ -128,6 +129,16 @@ fn seek_to_column(app: &mut App, x: u16) {
     app.engine.seek((frac * end as f64).round() as u64);
 }
 
+/// Seek to the time under column `x` of the Signals view's graph. Returns
+/// false when the graph has no time axis there.
+fn seek_in_plot(app: &mut App, x: u16, y: u16) -> bool {
+    let Some((r, start, end)) = app.layout.plot.filter(|(r, _, _)| contains(*r, x, y)) else { return false };
+    // The middle of the column, so that a click lands on what it shows.
+    let frac = ((x - r.x) as f64 + 0.5) / r.width.max(1) as f64;
+    app.engine.seek(start + (frac * (end - start) as f64) as u64);
+    true
+}
+
 fn handle_mouse(app: &mut App, m: MouseEvent) {
     if !app.popups.is_empty() {
         return;
@@ -137,9 +148,19 @@ fn handle_mouse(app: &mut App, m: MouseEvent) {
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) => {
             if let Some((_, view)) = app.layout.tabs.iter().find(|(r, _)| contains(*r, x, y)).copied() {
-                app.dispatch(if view == View::Playback { Action::ViewPlayback } else { Action::ViewCompare });
-            } else if contains(app.layout.scrubber, x, y) && app.view == View::Playback {
+                app.dispatch(match view {
+                    View::Playback => Action::ViewPlayback,
+                    View::Compare => Action::ViewCompare,
+                    View::Signals => Action::ViewSignals,
+                });
+            } else if contains(app.layout.scrubber, x, y) && app.view != View::Compare {
                 seek_to_column(app, x);
+            } else if app.view == View::Signals {
+                if let Some((_, row)) = app.layout.lanes.iter().find(|(r, _)| contains(*r, x, y)).copied() {
+                    app.signals.cursor = row;
+                    app.sync_signals();
+                }
+                seek_in_plot(app, x, y);
             } else if contains(app.layout.inspector, x, y) {
                 app.focus = Focus::Inspector;
             } else if let Some(strip) = strip_at(app) {
@@ -148,8 +169,10 @@ fn handle_mouse(app: &mut App, m: MouseEvent) {
         }
         MouseEventKind::Drag(MouseButton::Left) => {
             let r = app.layout.scrubber;
-            if app.view == View::Playback && y == r.y && r.width > 0 {
+            if app.view != View::Compare && y == r.y && r.width > 0 {
                 seek_to_column(app, x);
+            } else if app.view == View::Signals {
+                seek_in_plot(app, x, y);
             }
         }
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
@@ -167,6 +190,8 @@ fn handle_mouse(app: &mut App, m: MouseEvent) {
 fn click_row(app: &mut App, strip: usize, line: usize) {
     app.focus = Focus::Main(strip);
     match app.view {
+        // Lanes are found through `layout.lanes`.
+        View::Signals => {}
         View::Compare => {
             if app.compare.detail.is_some() {
                 return;

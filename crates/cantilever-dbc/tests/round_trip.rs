@@ -244,8 +244,22 @@ prop_compose! {
                    confidence in 0usize..4,
                    notes in proptest::collection::btree_map(0u8..8, one_line_text(), 0..3),
                    bit_notes in proptest::collection::btree_map((0u16..60, 1u16..4), one_line_text(), 0..2),
-                   signals in arb_signals(if fd { 64 } else { 8 }))
+                   float in proptest::option::of((any::<bool>(), any::<bool>(), prop_oneof![Just(1.0), Just(0.01)])),
+                   mut signals in arb_signals(if fd { 64 } else { 8 }))
                   -> MessageAnnotation {
+        // The integer signals use the first twelve bytes; a float goes behind them where there is room.
+        if let (true, Some((double, motorola, factor))) = (fd, float) {
+            let length: u16 = if double { 64 } else { 32 };
+            let (order, start) = if motorola {
+                (ByteOrder::Motorola, 48 * 8 + length - 8)
+            } else {
+                (ByteOrder::Intel, 48 * 8)
+            };
+            let mut s = SignalAnnotation::new("Float", start, length, order);
+            s.float = true;
+            s.factor = factor;
+            signals.push(s);
+        }
         let mut m = MessageAnnotation {
             name,
             description,

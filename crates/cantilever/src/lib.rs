@@ -12,6 +12,7 @@ pub mod keymap;
 pub mod popup;
 pub mod popup_keys;
 pub mod rows;
+pub mod signals;
 pub mod theme;
 pub mod ui;
 pub mod util;

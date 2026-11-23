@@ -19,12 +19,12 @@ fn annotated(width: u16, height: u16) -> Harness {
     h.keys("d").text("Changes when the pedal is pressed. Byte 3 unknown.").keys("alt-3 ctrl-s");
     h.keys("N").text("ABS").keys("enter");
     h.keys("S ctrl-u").text("PedalPos").keys("down ctrl-u").text("8");
-    for _ in 0..4 {
+    for _ in 0..5 {
         h.keys("down");
     }
     h.keys("ctrl-u").text("0.5").keys("down down down down ctrl-u").text("%").keys("enter");
     h.keys("S ctrl-u").text("Pressed").keys("down ctrl-u").text("0").keys("down ctrl-u").text("1");
-    for _ in 0..8 {
+    for _ in 0..9 {
         h.keys("down");
     }
     h.text("0=Released, 1=Pressed").keys("enter");
@@ -109,6 +109,26 @@ fn dialogs() {
     assert_snapshot!("command_line", h.screen());
     h.keys("esc /").text("tag:brake rate>");
     assert_snapshot!("filter_editing_with_error", h.screen());
+}
+
+#[test]
+fn signals_view() {
+    // A named signal and a flag: not mostly flags, so lines by default.
+    let mut h = annotated(120, 34);
+    h.keys("3");
+    h.app.status = None;
+    assert_snapshot!("signals_line", h.screen());
+    h.keys("g");
+    h.app.status = None;
+    assert_snapshot!("signals_histogram", h.screen());
+    h.keys("g z");
+    h.app.status = None;
+    assert_snapshot!("signals_waterfall_zoomed", h.screen());
+    // The counter byte split into its bits: mostly flags now, so a waterfall without asking.
+    let mut h = annotated(100, 30);
+    h.keys("3 down down b");
+    h.app.status = None;
+    assert_snapshot!("reference_signals", h.screen());
 }
 
 #[test]

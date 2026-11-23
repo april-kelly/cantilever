@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare                                              project: untitled*
+ cantilever  1 Playback   2 Compare   3 Signals                                  project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                sort: ID ┌ Inspector ───────────────────┐
 ┌ Messages (live state) · brake ───────────────────────────────────┐│ 0x2F0 (unnamed)              │
 │  ID       Name           Count     Hz DLC Data                   ││                              │

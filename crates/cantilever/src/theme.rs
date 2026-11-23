@@ -232,6 +232,12 @@ impl Theme {
         }
     }
 
+    /// What is plotted for the `n`-th signal of a message: its colour, or
+    /// nothing at all in monochrome, where the shapes have to do.
+    pub fn plot(&self, n: usize) -> Style {
+        if self.mono() { Style::new() } else { self.signal(n) }
+    }
+
     /// The bit under the cursor.
     pub fn cursor(&self) -> Style {
         Style::new().add_modifier(Modifier::REVERSED)
@@ -283,6 +289,7 @@ mod tests {
             t.heat(0.0),
             t.heat(1.0),
             t.signal(3),
+            t.plot(3),
             t.cursor(),
             t.selection(),
             t.differs(),

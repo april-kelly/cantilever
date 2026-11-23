@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare                                                                            project: untitled*
+ cantilever  1 Playback   2 Compare   3 Signals                                                                project: untitled*
 ┏ Message diff · 0x1A0 BrakeStatus · score 9 (presence 0 · rate 0.00 · dlc 0.00 · bits 0.36) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ ● brake  250 frames · 50.0 Hz · 250 payloads                    ● idle  250 frames · 50.0 Hz · 250 payloads                    ┃
 ┃        7 6 5 4 3 2 1 0                                                 7 6 5 4 3 2 1 0                                         ┃

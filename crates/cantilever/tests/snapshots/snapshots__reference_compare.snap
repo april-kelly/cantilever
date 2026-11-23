@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare                                              project: untitled*
+ cantilever  1 Playback   2 Compare   3 Signals                                  project: untitled*
  ● brake        REF 00:04.998  1202 frames  6 IDs  load ?  errors 0  only here: 1  brake.log
  ● idle             00:04.997  1125 frames  6 IDs  load ?  errors 0  only here: 1  idle.log
  in all: 5 · in some: 0 · showing 7/7 · All · sort: diff score · by ID   filter: (none)

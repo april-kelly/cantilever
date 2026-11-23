@@ -67,7 +67,7 @@ fn annotate(h: &mut Harness) {
     h.keys("d").text("Changes when the pedal is pressed.").keys("alt-3 ctrl-s");
     h.keys("N").text("ABS").keys("enter");
     h.keys("g").text("3").keys("enter B down V S ctrl-u").text("PedalPos");
-    for _ in 0..5 {
+    for _ in 0..6 {
         h.keys("down");
     }
     h.keys("ctrl-u").text("0.5").keys("down down down down ctrl-u").text("%").keys("enter");
@@ -409,7 +409,7 @@ fn export_validation_errors_and_warnings() {
 
     // Warnings (a name needing sanitising elsewhere, min above max) ask before writing.
     std::fs::remove_file(&out).unwrap();
-    h.keys("enter enter down down down down down down down ctrl-u")
+    h.keys("enter enter down down down down down down down down ctrl-u")
         .text("9")
         .keys("down ctrl-u")
         .text("1")

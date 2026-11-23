@@ -27,6 +27,7 @@ use crate::config::Config;
 use crate::keymap::Keymap;
 use crate::popup::{Confirm, ConfirmAction, LineKind, Popup};
 use crate::rows::{TraceIndex, TraceStamp};
+use crate::signals::SignalsUi;
 use crate::theme::{ColourMode, Theme};
 use crate::ui::bits::BitSel;
 use crate::util::absolute_clean;
@@ -44,11 +45,13 @@ pub fn load_project(path: &Path) -> Result<(Project, PathBuf), ProjectError> {
     Ok((project, path))
 }
 
-/// The two main views.
+/// The main views.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Playback,
     Compare,
+    /// The signals of the selected message, plotted.
+    Signals,
 }
 
 /// Which pane receives navigation keys.
@@ -273,6 +276,10 @@ pub struct Layout {
     pub scrubber: Rect,
     pub inspector: Rect,
     pub screen: Rect,
+    /// Lanes of the Signals view with the row each belongs to.
+    pub lanes: Vec<(Rect, usize)>,
+    /// Where the Signals view plots time, and the timeline span it shows there.
+    pub plot: Option<(Rect, u64, u64)>,
 }
 
 /// Captures up to this many frames are processed on the UI thread, where a
@@ -357,6 +364,7 @@ pub struct App {
     pub marked: BTreeSet<MessageKey>,
     pub playback: PlaybackUi,
     pub compare: CompareUi,
+    pub signals: SignalsUi,
     pub inspector: InspectorUi,
     /// Open dialogs, topmost last.
     pub popups: Vec<Popup>,
@@ -439,6 +447,7 @@ impl App {
                 reverse: false,
                 detail: None,
             },
+            signals: SignalsUi::default(),
             inspector: InspectorUi { visible: true, cursor: 0, scroll: 0 },
             popups: Vec::new(),
             pending_imports: VecDeque::new(),

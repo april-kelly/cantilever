@@ -6,6 +6,7 @@ pub mod compare;
 pub mod inspector;
 pub mod playback;
 pub mod popups;
+pub mod signals;
 
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -95,11 +96,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let fits = match app.view {
         View::Playback => body.width >= WIDE,
         View::Compare => body.width >= INSPECTOR_MIN_WIDTH + compare::min_width(app.ready_slots().len()),
+        // The graph wants every column, and says itself what the Inspector would.
+        View::Signals => false,
     };
-    let show_inspector = app.inspector.visible && !detail_open && (fits || app.focus == Focus::Inspector);
+    let show_inspector =
+        app.inspector.visible && !detail_open && app.view != View::Signals && (fits || app.focus == Focus::Inspector);
     let (main, side) = if show_inspector && body.width > INSPECTOR_MIN_WIDTH + 30 {
         let width = match app.view {
-            View::Playback => inspector_width(body.width),
+            View::Playback | View::Signals => inspector_width(body.width),
             // The comparison table takes what it needs first.
             View::Compare => body
                 .width
@@ -114,6 +118,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     match app.view {
         View::Playback => playback::draw(frame, app, main),
         View::Compare => compare::draw(frame, app, main),
+        View::Signals => signals::draw(frame, app, main),
     }
     if let Some(side) = side {
         app.layout.inspector = side;
@@ -127,7 +132,9 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     let theme = app.theme;
     let buf = frame.buffer_mut();
     let mut x = put(buf, area.x, area.y, area.width, " cantilever ", theme.title());
-    for (view, label) in [(View::Playback, " 1 Playback "), (View::Compare, " 2 Compare ")] {
+    for (view, label) in
+        [(View::Playback, " 1 Playback "), (View::Compare, " 2 Compare "), (View::Signals, " 3 Signals ")]
+    {
         let style = if app.view == view { theme.selected().patch(theme.accent()) } else { theme.dim() };
         let start = x;
         x = put(buf, x, area.y, area.right().saturating_sub(x), label, style);
@@ -256,6 +263,23 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
                     (CopyCsv, "copy CSV"),
                     (Tag, "tag"),
                     (Filter, "filter"),
+                    (Help, "help"),
+                ],
+            ),
+            View::Signals => hints(
+                app,
+                ctx,
+                &[
+                    (SignalAdd, "add"),
+                    (SignalDelete, "delete"),
+                    (SignalWiden, "wider"),
+                    (SignalRight, "move"),
+                    (SignalOrder, "byte order"),
+                    (SignalType, "type"),
+                    (SignalScale, "scale"),
+                    (SignalUnit, "unit"),
+                    (GraphType, "graph"),
+                    (TogglePlay, "play"),
                     (Help, "help"),
                 ],
             ),

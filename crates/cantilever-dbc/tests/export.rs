@@ -5,7 +5,9 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use can_dbc::{AttributeValue, ByteOrder as DbcOrder, Dbc, MessageId, MultiplexIndicator, ValueType};
+use can_dbc::{
+    AttributeValue, ByteOrder as DbcOrder, Dbc, MessageId, MultiplexIndicator, SignalExtendedValueType, ValueType,
+};
 use cantilever_core::frame::MessageKey;
 use cantilever_core::project::{
     ByteOrder, Confidence, DbcEncoding, ExportScope, MessageAnnotation, Multiplex, Protocol, SignalAnnotation,
@@ -121,6 +123,14 @@ fn can_dbc_parses_the_export_and_agrees() {
     assert_eq!(fd.size, 64);
     let wide = fd.signals.iter().find(|s| s.name == "Wide").unwrap();
     assert_eq!((wide.start_bit, wide.size), (8 * 8 + 7, 64));
+    // Floats: declared after the signals, written with a `-` as CANdb++ does.
+    let float_type = |name: &str| dbc.extended_value_type_for_signal(MessageId::Standard(0x123), name).copied();
+    assert_eq!(float_type("Volts"), Some(SignalExtendedValueType::IEEEfloat32Bit));
+    assert_eq!(float_type("Energy"), Some(SignalExtendedValueType::IEEEdouble64bit));
+    assert_eq!(float_type("Wide"), None);
+    let volts = fd.signals.iter().find(|s| s.name == "Volts").unwrap();
+    assert_eq!((volts.start_bit, volts.size, volts.value_type), (16 * 8, 32, ValueType::Signed));
+    assert!(out.text.contains("SIG_VALTYPE_ 291 Volts : 1;\nSIG_VALTYPE_ 291 Energy : 2;\n"), "{}", out.text);
     assert!(dbc.messages.iter().any(|m| m.name == "MSG_3E8"));
 
     // Attributes.
@@ -186,21 +196,24 @@ fn can_dbc_parses_the_export_and_agrees() {
 fn report_counts_and_summary() {
     let mut p = sample_project();
     let out = run(&p);
-    assert_eq!((out.report.messages, out.report.signals, out.report.stubs), (5, 10, 0));
+    assert_eq!((out.report.messages, out.report.signals, out.report.stubs), (5, 12, 0));
     assert_eq!(out.report.encoding, "cp1252");
     assert!(out.report.issues.is_empty(), "{:?}", out.report.issues);
     assert!(out.report.renames.is_empty());
-    assert_eq!(out.report.summary(), "5 messages, 10 signals");
+    assert_eq!(out.report.summary(), "5 messages, 12 signals");
 
     // Guess-confidence items are left out unless enabled.
     p.dbc_settings.include_guesses = false;
     p.messages.get_mut(&TAGGED_ONLY).unwrap().confidence = Confidence::Guess;
     let out = run(&p);
-    assert_eq!((out.report.messages, out.report.signals), (4, 9));
+    assert_eq!((out.report.messages, out.report.signals), (4, 11));
     assert_eq!((out.report.skipped_guess_messages, out.report.skipped_guess_signals), (1, 1));
     assert!(!out.text.contains("PedalPos"));
     assert!(!out.text.contains("MSG_3E8"));
-    assert_eq!(out.report.summary(), "4 messages, 9 signals; skipped 2 guess-confidence items (1 messages, 1 signals)");
+    assert_eq!(
+        out.report.summary(),
+        "4 messages, 11 signals; skipped 2 guess-confidence items (1 messages, 1 signals)"
+    );
 }
 
 #[test]
@@ -339,6 +352,17 @@ fn validation_errors_block_export() {
     assert!(e.iter().any(|x| x.contains("Empty: length 0")), "{e:?}");
     assert!(e.iter().any(|x| x.contains("OffFront: Motorola signal is longer")), "{e:?}");
 
+    // A float of a width no float has.
+    let mut p = sample_project();
+    let mut odd = SignalAnnotation::new("Odd", 40, 20, ByteOrder::Intel);
+    odd.float = true;
+    p.messages.get_mut(&BRAKE).unwrap().signals.push(odd);
+    let e = errors(&p);
+    assert!(
+        e.iter().any(|x| x.contains("Odd: a float signal is 8, 10, 12, 14, 16, 32 or 64 bits long, not 20")),
+        "{e:?}"
+    );
+
     // Multiplexing mistakes.
     let mut p = sample_project();
     p.messages.get_mut(&ENGINE).unwrap().signals[0].multiplex = None;
@@ -374,6 +398,54 @@ fn warnings_do_not_block() {
     assert!(w[1].contains("Pressure: minimum 5 is above maximum 1"));
     assert!(w[2].contains("State: only one of minimum/maximum is set"));
     assert!(out.text.contains("[1|0]"));
+    // A value table on a float is written, with a word of caution.
+    let mut p = sample_project();
+    let volts = p.messages.get_mut(&FD).unwrap().signals.iter_mut().find(|s| s.name == "Volts").unwrap();
+    volts.value_table.insert(0, "Zero".into());
+    let out = run(&p);
+    let w: Vec<String> = out.report.warnings().map(|i| i.to_string()).collect();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("Volts: a value table names integers"), "{w:?}");
+    assert!(out.text.contains("VAL_ 291 Volts 0 \"Zero\" ;"));
+}
+
+#[test]
+fn floats_a_dbc_cannot_declare_are_left_out() {
+    // DBC knows single and double precision. Anything shorter is said to be missing
+    // rather than written as an integer that means something else.
+    let plain = run(&sample_project());
+    let mut p = sample_project();
+    let brake = p.messages.get_mut(&BRAKE).unwrap();
+    let mut half = SignalAnnotation::new("Half", 40, 16, ByteOrder::Intel);
+    half.float = true;
+    let mut short = SignalAnnotation::new("Short", 56, 8, ByteOrder::Motorola);
+    short.float = true;
+    short.exponent_bits = Some(4);
+    brake.signals.extend([half, short]);
+    let out = run(&p);
+    let w: Vec<String> = out.report.warnings().map(|i| i.to_string()).collect();
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert_eq!(
+        w[0],
+        "warning: 0x1A0 Half: DBC files have floats of 32 and 64 bits only; this 16-bit float is left out"
+    );
+    assert!(
+        w[1].contains("Short: DBC files have floats of 32 and 64 bits only; this 8-bit float is left out"),
+        "{w:?}"
+    );
+    assert!(!out.text.contains("Half") && !out.text.contains("Short"), "{}", out.text);
+    // Everything else is written as it would be without them.
+    assert_eq!(out.text, plain.text);
+    assert_eq!(out.report.signals, plain.report.signals);
+    assert!(out.report.summary().ends_with("; 2 warnings"), "{}", out.report.summary());
+    // One that overlaps an exported signal is no clash either: it is not there.
+    let mut p = sample_project();
+    let brake = p.messages.get_mut(&BRAKE).unwrap();
+    let (start, order) = (brake.signals[0].start_bit, brake.signals[0].byte_order);
+    let mut over = SignalAnnotation::new("Over", start, 8, order);
+    over.float = true;
+    brake.signals.push(over);
+    assert_eq!(run(&p).text, plain.text);
 }
 
 #[test]

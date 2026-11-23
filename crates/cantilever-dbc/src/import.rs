@@ -363,15 +363,33 @@ fn convert(dbc: &Dbc, opts: &ImportOptions) -> Imported {
         }
     }
 
-    // Unsupported constructs are reported, not silently dropped.
+    // Floating-point signals.
     for t in &dbc.signal_extended_value_type_list {
-        if t.signal_extended_value_type != SignalExtendedValueType::SignedOrUnsignedInteger {
+        let length = match t.signal_extended_value_type {
+            SignalExtendedValueType::SignedOrUnsignedInteger => continue,
+            SignalExtendedValueType::IEEEfloat32Bit => 32,
+            SignalExtendedValueType::IEEEdouble64bit => 64,
+        };
+        let Some(s) = key_of
+            .get(&t.message_id.raw())
+            .and_then(|k| out.messages.get_mut(k))
+            .and_then(|m| m.signals.iter_mut().find(|s| s.name == t.signal_name))
+        else {
+            continue;
+        };
+        if s.length == length {
+            s.float = true;
+            // The sign of a float is part of its bits.
+            s.signed = false;
+        } else {
             out.warnings.push(format!(
-                "signal `{}`: floating-point signals are not supported; imported as an integer",
-                t.signal_name
+                "signal `{}`: declared as a {length}-bit float but is {} bits long; imported as an integer",
+                t.signal_name, s.length
             ));
         }
     }
+
+    // Unsupported constructs are reported, not silently dropped.
     if !dbc.extended_multiplex.is_empty() {
         out.warnings.push(format!(
             "{} extended multiplexing definitions (SG_MUL_VAL_) were ignored",
@@ -504,7 +522,11 @@ SIG_VALTYPE_ 256 Ratio : 1;\r\n";
         assert_eq!(mode.value_table[&2], "Sport");
         assert_eq!((mode.min, mode.max), (None, None));
         let temp = eng.signal("Temp").unwrap();
-        assert!(temp.signed);
+        assert!(temp.signed && !temp.float);
+        // `SIG_VALTYPE_ … : 1` makes the 32-bit signal a float; its `-` is not a sign flag.
+        let ratio = eng.signal("Ratio").unwrap();
+        assert!(ratio.float && !ratio.signed);
+        assert_eq!((ratio.start_bit, ratio.length), (24, 32));
         assert_eq!(temp.offset, -40.0);
         assert_eq!(temp.unit.as_deref(), Some("°C"));
         assert_eq!(temp.multiplex, Some(Multiplex::Multiplexed(1)));
@@ -512,7 +534,30 @@ SIG_VALTYPE_ 256 Ratio : 1;\r\n";
         let ccvs = &imp.messages[&MessageKey::extended(0x18FEF100)];
         assert_eq!(ccvs.name.as_deref(), Some("CCVS"));
         assert_eq!(ccvs.transmitter, None);
-        assert!(imp.warnings.iter().any(|w| w.contains("floating-point")), "{:?}", imp.warnings);
+        assert!(imp.warnings.is_empty(), "{:?}", imp.warnings);
+    }
+
+    #[test]
+    fn float_declarations() {
+        let text = "VERSION \"\"\n\nBU_:\n\nBO_ 256 M: 16 Vector__XXX\n \
+SG_ Single : 0|32@1- (1,0) [0|0] \"\" Vector__XXX\n \
+SG_ Double : 39|64@0- (0.5,1) [0|0] \"V\" Vector__XXX\n \
+SG_ Plain : 96|16@1- (1,0) [0|0] \"\" Vector__XXX\n \
+SG_ Wrong : 112|16@1+ (1,0) [0|0] \"\" Vector__XXX\n\n\
+SIG_VALTYPE_ 256 Single : 1;\nSIG_VALTYPE_ 256 Double : 2;\nSIG_VALTYPE_ 256 Plain : 0;\n\
+SIG_VALTYPE_ 256 Wrong : 1;\nSIG_VALTYPE_ 256 Missing : 1;\nSIG_VALTYPE_ 999 Single : 1;\n";
+        let imp = import_str(text, &ImportOptions::default()).unwrap();
+        let m = &imp.messages[&MessageKey::standard(0x100)];
+        let get = |n: &str| m.signal(n).unwrap();
+        assert!(get("Single").float && get("Double").float);
+        assert_eq!(get("Double").byte_order, ByteOrder::Motorola);
+        assert_eq!((get("Double").factor, get("Double").offset), (0.5, 1.0));
+        // An explicit integer declaration changes nothing; the sign stays a sign.
+        assert!(!get("Plain").float && get("Plain").signed);
+        // A 16-bit "float" has no format: it stays an integer, and the user is told.
+        assert!(!get("Wrong").float);
+        assert_eq!(imp.warnings.len(), 1, "{:?}", imp.warnings);
+        assert!(imp.warnings[0].contains("`Wrong`") && imp.warnings[0].contains("32-bit float"), "{:?}", imp.warnings);
     }
 
     #[test]

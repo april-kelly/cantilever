@@ -174,6 +174,267 @@ pub fn series(capture: &Capture, key: MessageKey, source: &SeriesSource, width: 
     out
 }
 
+/// What a value did during one column of a plot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    pub first: f64,
+    pub last: f64,
+    pub min: f64,
+    pub max: f64,
+}
+
+impl Span {
+    fn new(v: f64) -> Span {
+        Span { first: v, last: v, min: v, max: v }
+    }
+
+    fn add(&mut self, v: f64) {
+        self.last = v;
+        self.min = self.min.min(v);
+        self.max = self.max.max(v);
+    }
+}
+
+/// A value carried by a message over a stretch of time, reduced to plot columns.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Trace {
+    /// Per column what the value did there; `None` where no frame carried it
+    /// (it then still stands at what the last frame before said).
+    pub columns: Vec<Option<Span>>,
+    /// The value in force when the window opens.
+    pub before: Option<f64>,
+    /// Extremes of `columns` and `before`; both 0 when there is no value at all.
+    pub min: f64,
+    pub max: f64,
+    /// Frames of the message inside the window.
+    pub frames: usize,
+    /// Values that are not finite numbers (NaN and infinities of float signals); they are left out.
+    pub non_finite: u64,
+    /// Only some of the frames of each column were looked at.
+    pub sampled: bool,
+}
+
+/// The frames of `key` with `window.0 <= ts <= window.1`, and those before.
+fn frames_in(capture: &Capture, key: MessageKey, window: (u64, u64)) -> (&[u32], &[u32]) {
+    let indices = capture.index(key).unwrap_or(&[]);
+    let ts = |i: &u32| capture.frames[*i as usize].ts_us;
+    let lo = indices.partition_point(|i| ts(i) < window.0);
+    let hi = indices.partition_point(|i| ts(i) <= window.1);
+    (&indices[..lo], &indices[lo..hi.max(lo)])
+}
+
+/// How far back from a window the value in force at its start is looked for.
+const LOOK_BACK: usize = 64;
+
+/// Reduce what each of `values` reads from the payloads of `key` to
+/// `columns` plot columns spanning `window` (capture-local microseconds,
+/// both ends included). The result has one trace per value, in order.
+///
+/// Every frame is read once for all the values, which is what makes a graph
+/// of many signals cost little more than a graph of one. Up to `budget`
+/// frames are read. A window holding more is sampled: of each column only
+/// evenly spaced frames, among them its first and its last. The picture
+/// then costs the same however long the capture is, at the price of
+/// extremes that fall between the samples.
+pub fn traces<F: Fn(&[u8]) -> Option<f64>>(
+    capture: &Capture,
+    key: MessageKey,
+    window: (u64, u64),
+    columns: usize,
+    budget: usize,
+    values: &[F],
+) -> Vec<Trace> {
+    let (earlier, frames) = frames_in(capture, key, window);
+    let blank = Trace { columns: vec![None; columns], frames: frames.len(), ..Default::default() };
+    let mut out = vec![blank; values.len()];
+    let payload = |i: u32| -> Option<&[u8]> {
+        let f = &capture.frames[i as usize];
+        (f.kind == FrameKind::Data).then(|| capture.data(f))
+    };
+    // What each value was when the window opens.
+    for &i in earlier.iter().rev().take(LOOK_BACK) {
+        if out.iter().all(|t| t.before.is_some()) {
+            break;
+        }
+        let Some(data) = payload(i) else { continue };
+        for (trace, value) in out.iter_mut().zip(values).filter(|(t, _)| t.before.is_none()) {
+            trace.before = value(data).filter(|v| v.is_finite());
+        }
+    }
+    if columns == 0 {
+        return out;
+    }
+    let span = window.1.saturating_sub(window.0).max(1) as f64;
+    let column = |i: u32| {
+        let t = capture.frames[i as usize].ts_us.saturating_sub(window.0) as f64;
+        ((t / span * columns as f64) as usize).min(columns - 1)
+    };
+    let add = |col: usize, i: u32, out: &mut [Trace]| {
+        let Some(data) = payload(i) else { return };
+        for (trace, value) in out.iter_mut().zip(values) {
+            match value(data) {
+                Some(v) if v.is_finite() => match &mut trace.columns[col] {
+                    Some(s) => s.add(v),
+                    slot => *slot = Some(Span::new(v)),
+                },
+                Some(_) => trace.non_finite += 1,
+                None => {}
+            }
+        }
+    };
+    if frames.len() <= budget {
+        for &i in frames {
+            add(column(i), i, &mut out);
+        }
+    } else {
+        let per_column = (budget / columns).max(2);
+        let mut rest = frames;
+        for col in 0..columns {
+            // Frames are in time order, so each column owns a contiguous run.
+            let n = rest.partition_point(|&i| column(i) <= col);
+            let (mine, later) = rest.split_at(n);
+            rest = later;
+            if mine.len() <= per_column {
+                for &i in mine {
+                    add(col, i, &mut out);
+                }
+            } else {
+                for k in 0..per_column {
+                    add(col, mine[k * (mine.len() - 1) / (per_column - 1)], &mut out);
+                }
+            }
+        }
+    }
+    for trace in &mut out {
+        trace.sampled = frames.len() > budget;
+        let seen = trace.columns.iter().flatten().flat_map(|s| [s.min, s.max]).chain(trace.before);
+        let (min, max) = seen.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        if min.is_finite() {
+            (trace.min, trace.max) = (min, max);
+        }
+    }
+    out
+}
+
+/// [`traces`] for a single value.
+pub fn trace(
+    capture: &Capture,
+    key: MessageKey,
+    window: (u64, u64),
+    columns: usize,
+    budget: usize,
+    value: impl Fn(&[u8]) -> Option<f64>,
+) -> Trace {
+    traces(capture, key, window, columns, budget, &[value]).pop().unwrap_or_default()
+}
+
+/// How often each value of a message occurred.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Histogram {
+    /// Lowest and highest value counted.
+    pub min: f64,
+    pub max: f64,
+    /// Counts per bin. The bins split `min..=max` evenly; there are none when nothing was counted.
+    pub bins: Vec<u64>,
+    /// Every bin stands for exactly one whole number.
+    pub discrete: bool,
+    /// Values counted.
+    pub total: u64,
+    pub non_finite: u64,
+    /// Only every n-th frame was counted.
+    pub sampled: bool,
+}
+
+impl Histogram {
+    /// The bin a value falls into.
+    pub fn bin_of(&self, v: f64) -> Option<usize> {
+        if self.bins.is_empty() || !(self.min..=self.max).contains(&v) {
+            return None;
+        }
+        let n = self.bins.len();
+        let bin = if self.discrete {
+            (v - self.min).round() as usize
+        } else if self.max > self.min {
+            ((v - self.min) / (self.max - self.min) * n as f64) as usize
+        } else {
+            0
+        };
+        Some(bin.min(n - 1))
+    }
+
+    /// Lowest value of bin `i` (the one value of a discrete bin).
+    pub fn bin_start(&self, i: usize) -> f64 {
+        if self.discrete || self.bins.len() <= 1 {
+            self.min + i as f64
+        } else {
+            self.min + (self.max - self.min) * i as f64 / self.bins.len() as f64
+        }
+    }
+}
+
+/// Count what each of `values` reads from the payloads of `key` within
+/// `window` into at most `max_bins` bins; one histogram per value, in order.
+/// Whole numbers that span no more than `max_bins` get a bin each. Every
+/// frame is read once for all the values, and at most about `budget` frames
+/// are read (every n-th of more).
+pub fn histograms<F: Fn(&[u8]) -> Option<f64>>(
+    capture: &Capture,
+    key: MessageKey,
+    window: (u64, u64),
+    max_bins: usize,
+    budget: usize,
+    values: &[F],
+) -> Vec<Histogram> {
+    let (_, frames) = frames_in(capture, key, window);
+    let stride = frames.len().div_ceil(budget.max(1)).max(1);
+    let mut out = vec![Histogram { sampled: stride > 1, ..Default::default() }; values.len()];
+    let mut seen: Vec<Vec<f64>> = vec![Vec::with_capacity(frames.len() / stride + 1); values.len()];
+    for &i in frames.iter().step_by(stride) {
+        let f = &capture.frames[i as usize];
+        if f.kind != FrameKind::Data {
+            continue;
+        }
+        let data = capture.data(f);
+        for ((hist, seen), value) in out.iter_mut().zip(&mut seen).zip(values) {
+            match value(data) {
+                Some(v) if v.is_finite() => seen.push(v),
+                Some(_) => hist.non_finite += 1,
+                None => {}
+            }
+        }
+    }
+    for (hist, seen) in out.iter_mut().zip(seen) {
+        if seen.is_empty() || max_bins == 0 {
+            continue;
+        }
+        hist.total = seen.len() as u64;
+        (hist.min, hist.max) =
+            seen.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+        let width = hist.max - hist.min;
+        hist.discrete = width < max_bins as f64 && seen.iter().all(|v| v.fract() == 0.0);
+        let bins = if hist.discrete { width as usize + 1 } else { max_bins };
+        hist.bins = vec![0; if width == 0.0 { 1 } else { bins }];
+        for v in seen {
+            if let Some(bin) = hist.bin_of(v) {
+                hist.bins[bin] += 1;
+            }
+        }
+    }
+    out
+}
+
+/// [`histograms`] for a single value.
+pub fn histogram(
+    capture: &Capture,
+    key: MessageKey,
+    window: (u64, u64),
+    max_bins: usize,
+    budget: usize,
+    value: impl Fn(&[u8]) -> Option<f64>,
+) -> Histogram {
+    histograms(capture, key, window, max_bins, budget, &[value]).pop().unwrap_or_default()
+}
+
 /// A quick-assist proposal for annotating a message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Suggestion {
@@ -554,6 +815,214 @@ mod tests {
                 proptest::prop_assert_eq!(s.max, shown.iter().copied().fold(f64::NEG_INFINITY, f64::max));
             }
         }
+    }
+
+    fn byte0(data: &[u8]) -> Option<f64> {
+        data.first().map(|v| *v as f64)
+    }
+
+    fn span(first: f64, last: f64, min: f64, max: f64) -> Option<Span> {
+        Some(Span { first, last, min, max })
+    }
+
+    #[test]
+    fn trace_reduces_to_columns() {
+        let mut b = CaptureBuilder::new();
+        b.data(0, K, &[10]);
+        b.data(100_000, K, &[40]);
+        b.data(200_000, K, &[5]);
+        b.data(240_000, K, &[20]);
+        b.remote(260_000, K, 1);
+        b.data(300_000, MessageKey::standard(0x700), &[99]);
+        b.data(500_000, K, &[30]);
+        b.data(1_000_000, K, &[7]);
+        let cap = b.build(CaptureId(0), "t");
+        let t = trace(&cap, K, (0, 1_000_000), 4, 1000, byte0);
+        assert_eq!(
+            t.columns,
+            vec![span(10.0, 20.0, 5.0, 40.0), None, span(30.0, 30.0, 30.0, 30.0), span(7.0, 7.0, 7.0, 7.0)]
+        );
+        assert_eq!((t.min, t.max, t.before), (5.0, 40.0, None));
+        assert_eq!((t.frames, t.non_finite, t.sampled), (7, 0, false), "the remote frame is a frame of the message");
+
+        // A window that opens later knows what the value was when it opened.
+        let t = trace(&cap, K, (250_000, 750_000), 2, 1000, byte0);
+        assert_eq!(t.columns, vec![None, span(30.0, 30.0, 30.0, 30.0)]);
+        assert_eq!(t.before, Some(20.0));
+        assert_eq!((t.min, t.max, t.frames), (20.0, 30.0, 2));
+        // The window includes both of its ends.
+        let t = trace(&cap, K, (100_000, 200_000), 1, 1000, byte0);
+        assert_eq!(t.columns, vec![span(40.0, 5.0, 5.0, 40.0)]);
+        assert_eq!(t.before, Some(10.0));
+
+        // Values that are not numbers are counted, not plotted.
+        let odd = |d: &[u8]| {
+            Some(if d[0] == 40 {
+                f64::NAN
+            } else if d[0] == 5 {
+                f64::INFINITY
+            } else {
+                d[0] as f64
+            })
+        };
+        let t = trace(&cap, K, (0, 1_000_000), 1, 1000, odd);
+        assert_eq!(t.columns, vec![span(10.0, 7.0, 7.0, 30.0)]);
+        assert_eq!(t.non_finite, 2);
+        // Nothing to show: no frames, no columns, no such message, a payload too short.
+        assert_eq!(trace(&cap, K, (2_000_000, 3_000_000), 3, 1000, byte0).columns, vec![None; 3]);
+        assert_eq!(trace(&cap, K, (2_000_000, 3_000_000), 3, 1000, byte0).before, Some(7.0));
+        assert!(trace(&cap, K, (0, 1_000_000), 0, 1000, byte0).columns.is_empty());
+        let none = trace(&cap, MessageKey::standard(0x999), (0, 1_000_000), 2, 1000, byte0);
+        assert_eq!((none.columns, none.frames, none.min, none.max), (vec![None; 2], 0, 0.0, 0.0));
+        assert_eq!(trace(&cap, K, (0, 1_000_000), 2, 1000, |d| d.get(4).map(|v| *v as f64)).columns, vec![None; 2]);
+    }
+
+    #[test]
+    fn trace_samples_what_exceeds_the_budget() {
+        let mut b = CaptureBuilder::new();
+        // Column 0: 1 100 2 3 5 - the spike lies between the samples.
+        for (i, v) in [1u8, 100, 2, 3, 5].into_iter().enumerate() {
+            b.data(i as u64 * 10, K, &[v]);
+        }
+        b.data(900, K, &[8]);
+        b.data(1000, K, &[9]);
+        let cap = b.build(CaptureId(0), "s");
+        let exact = trace(&cap, K, (0, 1000), 2, 7, byte0);
+        assert!(!exact.sampled);
+        assert_eq!(exact.columns, vec![span(1.0, 5.0, 1.0, 100.0), span(8.0, 9.0, 8.0, 9.0)]);
+        let sampled = trace(&cap, K, (0, 1000), 2, 6, byte0);
+        assert!(sampled.sampled);
+        // First and last of the column are exact; the rest is thinned out.
+        assert_eq!(sampled.columns, vec![span(1.0, 5.0, 1.0, 5.0), span(8.0, 9.0, 8.0, 9.0)]);
+        assert_eq!(sampled.frames, 7);
+    }
+
+    proptest::proptest! {
+        /// With room for every frame the reduction is what a plain scan gives; with less,
+        /// each column still starts and ends right and never invents an extreme.
+        #[test]
+        fn trace_matches_a_full_scan(
+            frames in proptest::collection::vec((0u64..50, proptest::prelude::any::<u8>()), 0..200),
+            columns in 1usize..24,
+            start in 0u64..400,
+            len in 1u64..3000,
+            budget in 1usize..80,
+        ) {
+            let mut b = CaptureBuilder::new();
+            let mut ts = 0;
+            for (gap, v) in &frames {
+                ts += gap;
+                b.data(ts, K, &[*v]);
+            }
+            let cap = b.build(CaptureId(0), "p");
+            let window = (start, start + len);
+            let mut want: Vec<Option<Span>> = vec![None; columns];
+            let mut before = None;
+            for &i in cap.index(K).unwrap_or(&[]) {
+                let f = &cap.frames[i as usize];
+                let v = cap.data(f)[0] as f64;
+                if f.ts_us < window.0 {
+                    before = Some(v);
+                } else if f.ts_us <= window.1 {
+                    let col = (((f.ts_us - window.0) as f64 / len as f64 * columns as f64) as usize).min(columns - 1);
+                    match &mut want[col] {
+                        Some(s) => s.add(v),
+                        slot => *slot = Some(Span::new(v)),
+                    }
+                }
+            }
+            let exact = trace(&cap, K, window, columns, usize::MAX, byte0);
+            proptest::prop_assert_eq!(&exact.columns, &want);
+            proptest::prop_assert_eq!(exact.before, before);
+            proptest::prop_assert!(!exact.sampled);
+            let thin = trace(&cap, K, window, columns, budget, byte0);
+            proptest::prop_assert_eq!(thin.frames, exact.frames);
+            for (got, want) in thin.columns.iter().zip(&want) {
+                match (got, want) {
+                    (Some(g), Some(w)) => {
+                        proptest::prop_assert_eq!((g.first, g.last), (w.first, w.last));
+                        proptest::prop_assert!(g.min >= w.min && g.max <= w.max);
+                    }
+                    (None, None) => {}
+                    other => proptest::prop_assert!(false, "{:?}", other),
+                }
+            }
+            proptest::prop_assert!(thin.min >= exact.min && thin.max <= exact.max);
+        }
+    }
+
+    #[test]
+    fn several_values_in_one_pass_match_one_at_a_time() {
+        let mut b = CaptureBuilder::new();
+        for i in 0..400u64 {
+            b.data(i * 1000, K, &[(i % 7) as u8, (i / 3) as u8, if i % 50 == 0 { 255 } else { 1 }]);
+            if i % 9 == 0 {
+                b.remote(i * 1000 + 500, K, 3);
+            }
+        }
+        let cap = b.build(CaptureId(0), "m");
+        type Value = fn(&[u8]) -> Option<f64>;
+        let values: [Value; 4] = [
+            |d| Some(d[0] as f64),
+            |d| Some(d[1] as f64 * 0.5),
+            |d| (d[2] != 255).then_some(1.0),
+            |d| Some(if d[0] == 3 { f64::NAN } else { d[1] as f64 }),
+        ];
+        for (window, columns, budget) in [
+            ((0, 399_000), 40, usize::MAX),
+            ((100_000, 250_000), 7, 1000),
+            ((0, 399_000), 16, 60),
+            ((50_000, 60_000), 3, 5),
+        ] {
+            let together = traces(&cap, K, window, columns, budget, &values);
+            let counted = histograms(&cap, K, window, columns, budget, &values);
+            assert_eq!(together.len(), 4);
+            for (i, value) in values.iter().enumerate() {
+                assert_eq!(together[i], trace(&cap, K, window, columns, budget, value), "trace {i} {window:?}");
+                assert_eq!(counted[i], histogram(&cap, K, window, columns, budget, value), "histogram {i} {window:?}");
+            }
+        }
+        // No values: nothing to give back.
+        assert!(traces::<Value>(&cap, K, (0, 1000), 4, 100, &[]).is_empty());
+        assert!(histograms::<Value>(&cap, K, (0, 1000), 4, 100, &[]).is_empty());
+    }
+
+    #[test]
+    fn histogram_bins() {
+        let mut b = CaptureBuilder::new();
+        for (i, v) in [1u8, 1, 2, 5, 200].into_iter().enumerate() {
+            b.data(i as u64 * 1000, K, &[v]);
+        }
+        b.remote(4500, K, 1);
+        let cap = b.build(CaptureId(0), "h");
+        // Whole numbers that fit get a bin each.
+        let h = histogram(&cap, K, (0, 3000), 10, 1000, byte0);
+        assert_eq!((h.min, h.max, h.total, h.discrete, h.sampled), (1.0, 5.0, 4, true, false));
+        assert_eq!(h.bins, vec![2, 1, 0, 0, 1]);
+        assert_eq!((h.bin_of(2.0), h.bin_of(5.0), h.bin_of(6.0), h.bin_of(0.0)), (Some(1), Some(4), None, None));
+        assert_eq!((h.bin_start(0), h.bin_start(4)), (1.0, 5.0));
+        // Too wide a range is split evenly; the top value lands in the last bin.
+        let h = histogram(&cap, K, (0, 9000), 10, 1000, byte0);
+        assert_eq!((h.min, h.max, h.total, h.discrete), (1.0, 200.0, 5, false));
+        assert_eq!(h.bins, vec![4, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(h.bin_start(5), 1.0 + 199.0 / 2.0);
+        // Scaled values are not whole numbers.
+        let h = histogram(&cap, K, (0, 3000), 4, 1000, |d| Some(d[0] as f64 * 0.5));
+        assert_eq!((h.min, h.max, h.discrete), (0.5, 2.5, false));
+        assert_eq!(h.bins, vec![2, 1, 0, 1]);
+        // One value, one bin.
+        let h = histogram(&cap, K, (0, 1000), 10, 1000, byte0);
+        assert_eq!((h.bins.clone(), h.min, h.max, h.bin_of(1.0)), (vec![2], 1.0, 1.0, Some(0)));
+        // Every second frame when the budget is half the frames.
+        let h = histogram(&cap, K, (0, 9000), 10, 3, byte0);
+        assert!(h.sampled);
+        assert_eq!(h.total, 3, "frames 0, 2 and 4");
+        // Not-numbers are counted apart; nothing at all gives no bins.
+        let h = histogram(&cap, K, (0, 9000), 10, 1000, |d| Some(if d[0] == 200 { f64::NAN } else { d[0] as f64 }));
+        assert_eq!((h.total, h.non_finite, h.max), (4, 1, 5.0));
+        let h = histogram(&cap, K, (50_000, 60_000), 10, 1000, byte0);
+        assert_eq!((h.bins.len(), h.total, h.bin_of(1.0)), (0, 0, None));
+        assert!(histogram(&cap, K, (0, 9000), 0, 1000, byte0).bins.is_empty());
     }
 
     #[test]

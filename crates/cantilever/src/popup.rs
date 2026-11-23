@@ -13,6 +13,7 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32Str};
 use ratatui_textarea::TextArea;
 
+use crate::signals::{SigRow, SignalField};
 use crate::ui::bits::BitSel;
 use crate::widgets::TextInput;
 
@@ -77,7 +78,9 @@ pub enum PromptKind {
     EditBookmark(usize),
     OpenCapture,
     OpenProject,
-    SaveProjectAs { then_quit: bool },
+    SaveProjectAs {
+        then_quit: bool,
+    },
     ImportDbc,
     NamesCsv,
     Relocate(u64),
@@ -86,7 +89,16 @@ pub enum PromptKind {
     SaveFilter,
     NewTag,
     RenameTag(String),
-    Note { key: MessageKey, span: BitSpan },
+    Note {
+        key: MessageKey,
+        span: BitSpan,
+    },
+    /// One property of a row of the Signals view.
+    Signal {
+        key: MessageKey,
+        row: SigRow,
+        field: SignalField,
+    },
 }
 
 impl PromptKind {

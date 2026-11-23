@@ -10,10 +10,13 @@ rejects overlapping signals and signals that do not fit their message), then
 compares every message definition and every decoded value recorded in
 `out/crosscheck.jsonl` with what cantools makes of the same file and payloads.
 Raw integers must match exactly; scaled values within floating-point noise.
+Float signals are compared through their bit pattern, so that NaN and the
+infinities count as equal to themselves.
 """
 
 import json
 import math
+import struct
 import sys
 from pathlib import Path
 
@@ -23,7 +26,16 @@ EXTENDED = 0x80000000
 
 
 def close(a, b):
+    if math.isnan(a) or math.isnan(b):
+        return math.isnan(a) and math.isnan(b)
+    if math.isinf(a) or math.isinf(b):
+        return a == b
     return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
+
+
+def float_from_bits(bits, length):
+    """The IEEE 754 number with this bit pattern (32 or 64 bits)."""
+    return struct.unpack("<f" if length == 32 else "<d", bits.to_bytes(length // 8, "little"))[0]
 
 
 def check_definition(spec, msg, problems):
@@ -48,7 +60,10 @@ def check_definition(spec, msg, problems):
         expect(f"{w} start bit", sig.start, want["start"])
         expect(f"{w} length", sig.length, want["length"])
         expect(f"{w} byte order", sig.byte_order, want["byte_order"])
-        expect(f"{w} signed", sig.is_signed, want["signed"])
+        expect(f"{w} float", bool(sig.is_float), want["float"])
+        if not want["float"]:
+            # A float is written with `-`, which says nothing about it.
+            expect(f"{w} signed", sig.is_signed, want["signed"])
         if not close(float(sig.scale), want["scale"]) or not close(float(sig.offset), want["offset"]):
             problems.append(f"{where}: {w} scaling: cantools has ({sig.scale}, {sig.offset}), cantilever wrote ({want['scale']}, {want['offset']})")
         for bound in ("min", "max"):
@@ -73,6 +88,7 @@ def cross_check(directory):
     problems = []
     messages = values = cases = unselected = 0
     multiplexed = {}
+    floats = {}
     for line in (directory / "crosscheck.jsonl").read_text(encoding="utf-8").splitlines():
         record = json.loads(line)
         msg = db.get_message_by_frame_id(record["id"] & ~EXTENDED)
@@ -80,6 +96,7 @@ def cross_check(directory):
             messages += 1
             check_definition(record, msg, problems)
             multiplexed[record["id"]] = {s["name"] for s in record["signals"] if isinstance(s["mux"], int)}
+            floats[record["id"]] = {s["name"]: s["length"] for s in record["signals"] if s["float"]}
             continue
         cases += 1
         data = bytes.fromhex(record["data"])
@@ -99,7 +116,14 @@ def cross_check(directory):
             continue
         for name, want in record["signals"].items():
             values += 1
-            if int(want["raw"]) != raw[name]:
+            length = floats[record["id"]].get(name)
+            if length is not None:
+                number = float_from_bits(int(want["raw"]), length)
+                if not close(float(raw[name]), number):
+                    problems.append(f"{msg.name}.{name} {record['data']}: float {raw[name]} (cantools) != {number} (bits {want['raw']}, cantilever)")
+                elif not close(float(scaled[name]), want["value"]):
+                    problems.append(f"{msg.name}.{name} {record['data']}: value {scaled[name]} (cantools) != {want['value']} (cantilever)")
+            elif int(want["raw"]) != raw[name]:
                 problems.append(f"{msg.name}.{name} {record['data']}: raw {raw[name]} (cantools) != {want['raw']} (cantilever)")
             elif not close(float(scaled[name]), want["value"]):
                 problems.append(f"{msg.name}.{name} {record['data']}: value {scaled[name]} (cantools) != {want['value']} (cantilever)")

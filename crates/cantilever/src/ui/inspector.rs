@@ -110,7 +110,8 @@ pub fn layout_text(sig: &SignalAnnotation) -> String {
         "{start}|{}@{}{}",
         sig.length,
         if sig.byte_order == ByteOrder::Intel { 1 } else { 0 },
-        if sig.signed { '-' } else { '+' }
+        // A float is written like a signed signal, as in a DBC file.
+        if sig.signed || sig.float { '-' } else { '+' }
     )
 }
 
@@ -264,6 +265,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 Span::styled(sig.name.clone(), style),
                 Span::styled(format!(" {}", layout_text(sig)), dim),
             ];
+            if sig.float {
+                // `e4`: a short float whose exponent is not the usual 5 bits.
+                let exponent = sig.exponent_bits.map(|e| format!(" e{e}")).unwrap_or_default();
+                spans.push(Span::styled(format!(" float{exponent}"), dim));
+            }
             if sig.confidence == Confidence::Guess {
                 spans.push(Span::styled(" ?", theme.warn()));
             }
@@ -381,5 +387,8 @@ mod tests {
         s.start_bit = 24;
         s.length = 12;
         assert_eq!(layout_text(&s), "19|12@0-");
+        let mut f = SignalAnnotation::new("F", 0, 32, ByteOrder::Intel);
+        f.float = true;
+        assert_eq!(layout_text(&f), "0|32@1-");
     }
 }

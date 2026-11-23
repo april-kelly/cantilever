@@ -210,7 +210,7 @@ fn bit_inspector_creates_signals_and_notes() {
     let s = h.screen();
     assert!(s.contains("New signal · 0x1A0") && s.contains("Intel = 180 (raw 180)"), "{s}");
     h.keys("ctrl-u").text("PedalPos");
-    for _ in 0..5 {
+    for _ in 0..6 {
         h.keys("down");
     }
     h.keys("ctrl-u").text("0.5").keys("down down down down ctrl-u").text("%").keys("enter");

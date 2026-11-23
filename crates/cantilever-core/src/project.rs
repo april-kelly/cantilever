@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::RangeInclusive;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
@@ -657,6 +658,15 @@ pub struct SignalAnnotation {
     pub byte_order: ByteOrder,
     #[serde(default, skip_serializing_if = "is_false")]
     pub signed: bool,
+    /// The bits hold a floating-point number rather than an integer, in the
+    /// [`FloatFormat`] that goes with the length. `signed` means nothing for
+    /// such a signal and is kept false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub float: bool,
+    /// How many bits of a float narrower than 32 bits are its exponent, when
+    /// not the 5 that half precision has. Kept `None` for every other signal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exponent_bits: Option<u8>,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub factor: f64,
     #[serde(default, skip_serializing_if = "is_zero_f64")]
@@ -693,6 +703,139 @@ fn is_default_order(o: &ByteOrder) -> bool {
     *o == ByteOrder::Intel
 }
 
+/// What the bits of a signal are read as. This is how a signal's type is
+/// shown and chosen; it follows from `float`, `signed` and the length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SignalKind {
+    /// A one-bit flag.
+    Bit,
+    /// An unsigned integer of 2 to 64 bits.
+    Unsigned,
+    /// A two's complement integer.
+    Signed,
+    /// A floating-point number in one of the widths of [`FLOAT_LENGTHS`].
+    Float,
+}
+
+impl SignalKind {
+    /// In the order a user cycles through them.
+    pub const ALL: [SignalKind; 4] = [SignalKind::Unsigned, SignalKind::Signed, SignalKind::Float, SignalKind::Bit];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SignalKind::Bit => "bit",
+            SignalKind::Unsigned => "uint",
+            SignalKind::Signed => "int",
+            SignalKind::Float => "float",
+        }
+    }
+
+    /// Whether the kind leaves the width to the user.
+    pub fn is_integer(self) -> bool {
+        matches!(self, SignalKind::Unsigned | SignalKind::Signed)
+    }
+}
+
+/// Widths a float signal can have: IEEE 754 half, single and double
+/// precision, and four widths below half precision.
+pub const FLOAT_LENGTHS: [u16; 7] = [8, 10, 12, 14, 16, 32, 64];
+
+/// [`FLOAT_LENGTHS`] as a message says them.
+pub const FLOAT_LENGTHS_TEXT: &str = "8, 10, 12, 14, 16, 32 or 64";
+
+/// How the bits of a float signal are read. From the most significant bit
+/// down there are a sign bit, `exponent` bits of biased exponent and
+/// `fraction` bits, and they mean what IEEE 754 has them mean: subnormal
+/// numbers, infinities and NaN included.
+///
+/// At 32 and 64 bits this is single and double precision and nothing else.
+/// A narrower float has the 5-bit exponent of half precision unless another
+/// is chosen: at 16 bits that is half precision itself, and below 16 bits a
+/// half float that stops after its leading bits. No standard says how a
+/// float that short is split, so the exponent may have any width that leaves
+/// a fraction bit and a range a double can hold. With 8 or 11 bits the float
+/// is the leading bits of a single or a double.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FloatFormat {
+    exponent: u8,
+    fraction: u8,
+}
+
+impl FloatFormat {
+    pub const HALF: FloatFormat = FloatFormat { exponent: 5, fraction: 10 };
+    pub const SINGLE: FloatFormat = FloatFormat { exponent: 8, fraction: 23 };
+    pub const DOUBLE: FloatFormat = FloatFormat { exponent: 11, fraction: 52 };
+
+    /// The exponent width of a float narrower than 32 bits when none is chosen.
+    pub const SHORT_EXPONENT: u8 = Self::HALF.exponent;
+
+    /// The exponent widths a float of `length` bits can have, or `None` when
+    /// no float is that wide.
+    pub fn exponents(length: u16) -> Option<RangeInclusive<u8>> {
+        match length {
+            32 => Some(Self::SINGLE.exponent..=Self::SINGLE.exponent),
+            64 => Some(Self::DOUBLE.exponent..=Self::DOUBLE.exponent),
+            l if FLOAT_LENGTHS.contains(&l) => Some(2..=(l as u8 - 2).min(Self::DOUBLE.exponent)),
+            _ => None,
+        }
+    }
+
+    /// The exponent width a float of `length` bits has when none is chosen.
+    pub fn usual_exponent(length: u16) -> Option<u8> {
+        Self::exponents(length).map(|range| Self::SHORT_EXPONENT.clamp(*range.start(), *range.end()))
+    }
+
+    /// The format of a float of `length` bits: with an exponent of `exponent`
+    /// bits (as near to that as the width allows), or of the usual width.
+    pub fn new(length: u16, exponent: Option<u8>) -> Option<FloatFormat> {
+        let range = Self::exponents(length)?;
+        let exponent = exponent.unwrap_or(Self::SHORT_EXPONENT).clamp(*range.start(), *range.end());
+        Some(FloatFormat { exponent, fraction: (length - 1) as u8 - exponent })
+    }
+
+    /// Bits of the exponent: 2 to 11.
+    pub fn exponent(self) -> u8 {
+        self.exponent
+    }
+
+    /// Bits of the fraction: 1 to 52.
+    pub fn fraction(self) -> u8 {
+        self.fraction
+    }
+
+    /// Bits of the whole float.
+    pub fn length(self) -> u16 {
+        1 + self.exponent as u16 + self.fraction as u16
+    }
+
+    /// Whether the float is shorter than single precision, and so has an
+    /// exponent width that is a choice rather than a standard.
+    pub fn is_short(self) -> bool {
+        self.length() < 32
+    }
+
+    /// What IEEE 754 calls the format, when it is one of its own.
+    pub fn ieee_name(self) -> Option<&'static str> {
+        match self {
+            Self::HALF => Some("half"),
+            Self::SINGLE => Some("single"),
+            Self::DOUBLE => Some("double"),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for FloatFormat {
+    /// `5-bit exponent, 10-bit fraction (IEEE half precision)`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}-bit exponent, {}-bit fraction", self.exponent, self.fraction)?;
+        match self.ieee_name() {
+            Some(name) => write!(f, " (IEEE {name} precision)"),
+            None => Ok(()),
+        }
+    }
+}
+
 impl SignalAnnotation {
     pub fn new(name: impl Into<String>, start_bit: u16, length: u16, byte_order: ByteOrder) -> Self {
         Self {
@@ -701,6 +844,8 @@ impl SignalAnnotation {
             length,
             byte_order,
             signed: false,
+            float: false,
+            exponent_bits: None,
             factor: 1.0,
             offset: 0.0,
             min: None,
@@ -715,6 +860,48 @@ impl SignalAnnotation {
             export: true,
             value_table: BTreeMap::new(),
         }
+    }
+
+    pub fn kind(&self) -> SignalKind {
+        if self.float {
+            SignalKind::Float
+        } else if self.signed {
+            SignalKind::Signed
+        } else if self.length == 1 {
+            SignalKind::Bit
+        } else {
+            SignalKind::Unsigned
+        }
+    }
+
+    /// Whether the signal is a one-bit flag.
+    pub fn is_flag(&self) -> bool {
+        self.kind() == SignalKind::Bit
+    }
+
+    /// Whether the type and the width go together: a float has one of the
+    /// widths of [`FLOAT_LENGTHS`].
+    pub fn has_valid_width(&self) -> bool {
+        (1..=64).contains(&self.length) && (!self.float || FLOAT_LENGTHS.contains(&self.length))
+    }
+
+    /// How the bits of a float signal are read; `None` for an integer, and
+    /// for a float of a width no format has.
+    pub fn float_format(&self) -> Option<FloatFormat> {
+        if self.float { FloatFormat::new(self.length, self.exponent_bits) } else { None }
+    }
+
+    /// Clear the settings that mean nothing for the type and width the
+    /// signal has now: the sign of a float, and an exponent width that is the
+    /// usual one or belongs to no float narrower than 32 bits. An exponent
+    /// wider or narrower than the float has room for is brought into range.
+    pub fn tidy(&mut self) {
+        self.signed &= !self.float;
+        let usual = FloatFormat::usual_exponent(self.length);
+        self.exponent_bits = match (self.exponent_bits, self.float_format()) {
+            (Some(_), Some(format)) if Some(format.exponent) != usual => Some(format.exponent),
+            _ => None,
+        };
     }
 }
 
@@ -903,9 +1090,13 @@ impl Project {
         toml::to_string_pretty(self).map_err(|e| ProjectError::Serialize(e.to_string()))
     }
 
-    /// Drop empty annotations and make sure every used tag is defined.
+    /// Drop empty annotations, make sure every used tag is defined, and
+    /// clear settings that mean nothing (see [`SignalAnnotation::tidy`]).
     pub fn normalise(&mut self) {
         self.messages.retain(|_, m| !m.is_empty());
+        for s in self.messages.values_mut().flat_map(|m| &mut m.signals) {
+            s.tidy();
+        }
         let used: BTreeSet<String> = self
             .messages
             .values()
@@ -1272,7 +1463,64 @@ mod tests {
         }
         // Defaults are not written.
         assert!(!text.contains("signed = false"));
+        assert!(!text.contains("float"));
         assert!(!text.contains("export = true"));
+    }
+
+    #[test]
+    fn float_signals_in_toml() {
+        let mut p = Project::new();
+        let mut volts = SignalAnnotation::new("Volts", 0, 32, ByteOrder::Intel);
+        volts.float = true;
+        let key = MessageKey::standard(0x200);
+        p.messages.insert(key, MessageAnnotation { signals: vec![volts], ..Default::default() });
+        let text = p.to_toml_string().unwrap();
+        assert!(text.contains("float = true") && !text.contains("signed"), "{text}");
+        assert_eq!(Project::from_toml_str(&text).unwrap(), p);
+        // The sign of a float means nothing; a file that sets both is tidied on load.
+        let both = text.replace("float = true", "float = true\nsigned = true");
+        let loaded = Project::from_toml_str(&both).unwrap();
+        let sig = &loaded.messages[&key].signals[0];
+        assert!(sig.float && !sig.signed);
+        assert_eq!(sig.kind(), SignalKind::Float);
+        // Files written before floats existed read as before.
+        let old = "version = 1\n[message.0x200]\n[[message.0x200.signal]]\nname = \"S\"\nstart_bit = 0\nlength = 8\nsigned = true\n";
+        let sig = &Project::from_toml_str(old).unwrap().messages[&key].signals[0];
+        assert!(sig.signed && !sig.float);
+
+        // A float below 32 bits says how wide its exponent is only when that is not the usual 5 bits.
+        let mut p = Project::new();
+        let mut short = SignalAnnotation::new("Short", 0, 12, ByteOrder::Intel);
+        short.float = true;
+        let mut odd = SignalAnnotation::new("Odd", 16, 12, ByteOrder::Intel);
+        odd.float = true;
+        odd.exponent_bits = Some(4);
+        p.messages.insert(key, MessageAnnotation { signals: vec![short, odd], ..Default::default() });
+        let text = p.to_toml_string().unwrap();
+        assert_eq!(text.matches("float = true").count(), 2, "{text}");
+        assert_eq!(text.matches("exponent_bits").count(), 1, "{text}");
+        assert!(text.contains("length = 12\nfloat = true\nexponent_bits = 4\n"), "{text}");
+        let loaded = Project::from_toml_str(&text).unwrap();
+        assert_eq!(loaded, p);
+        let formats: Vec<_> = loaded.messages[&key].signals.iter().map(|s| s.float_format().unwrap()).collect();
+        assert_eq!(formats.iter().map(|f| (f.exponent(), f.fraction())).collect::<Vec<_>>(), [(5, 6), (4, 7)]);
+        // What a file says about the exponent is tidied on load like the sign: the usual
+        // width is dropped, one the float has no room for is brought into range, and
+        // on anything that is not a short float it means nothing.
+        for (written, kept) in
+            [("exponent_bits = 5", None), ("exponent_bits = 30", Some(10)), ("exponent_bits = 0", Some(2))]
+        {
+            let loaded = Project::from_toml_str(&text.replace("exponent_bits = 4", written)).unwrap();
+            assert_eq!(loaded.messages[&key].signals[1].exponent_bits, kept, "{written}");
+        }
+        let integer = text.replace("float = true\nexponent_bits = 4", "exponent_bits = 4");
+        let sig = &Project::from_toml_str(&integer).unwrap().messages[&key].signals[1];
+        assert_eq!((sig.float, sig.exponent_bits), (false, None));
+        let single = text
+            .replace("length = 12\nfloat = true\nexponent_bits = 4", "length = 32\nfloat = true\nexponent_bits = 4");
+        let sig = &Project::from_toml_str(&single).unwrap().messages[&key].signals[1];
+        assert_eq!((sig.float_format(), sig.exponent_bits), (Some(FloatFormat::SINGLE), None));
+        assert!(Project::from_toml_str(&text.replace("exponent_bits = 4", "exponent_bits = -1")).is_err());
     }
 
     #[test]

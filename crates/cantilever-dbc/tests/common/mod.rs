@@ -119,6 +119,15 @@ pub fn sample_project() -> Project {
     let mut fd = MessageAnnotation { name: Some("FdBlob".into()), dlc: Some(64), ..Default::default() };
     fd.signals.push(SignalAnnotation::new("Tail", 63 * 8, 8, ByteOrder::Intel));
     fd.signals.push(SignalAnnotation::new("Wide", 15 * 8, 64, ByteOrder::Motorola));
+    // IEEE 754 signals: a single in bytes 16-19, a big-endian double in bytes 24-31.
+    let mut volts = SignalAnnotation::new("Volts", 16 * 8, 32, ByteOrder::Intel);
+    volts.float = true;
+    volts.factor = 0.001;
+    volts.unit = Some("V".into());
+    fd.signals.push(volts);
+    let mut energy = SignalAnnotation::new("Energy", 31 * 8, 64, ByteOrder::Motorola);
+    energy.float = true;
+    fd.signals.push(energy);
     p.messages.insert(FD, fd);
 
     // Only tagged: exported under an automatic name.

@@ -269,6 +269,38 @@ fn main() {
     b.step("help", |b| b.keys("?"));
     b.step("close help", |b| b.keys("esc"));
 
+    // The Signals view on the busiest message whose payload changes: every edit replots it.
+    let busiest = b.app.capture(b.app.current).and_then(|c| {
+        let changing =
+            c.keys().iter().copied().filter_map(|k| c.stats(k).filter(|s| !s.is_static()).map(|s| (k, s.count)));
+        changing.max_by_key(|(_, frames)| *frames)
+    });
+    if let Some((key, frames)) = busiest {
+        println!("  busiest message: 0x{} with {frames} frames", key.id_hex());
+        b.app.sel_key = Some(key);
+        b.step("signals view (first plot)", |b| b.keys("3"));
+        b.step("signals: redraw (nothing changed)", |_| {});
+        b.repeat("signals: a byte becomes a signal, then wider", 8, |b| b.keys("+"));
+        b.repeat("signals: narrower", 8, |b| b.keys("-"));
+        b.repeat("signals: move a bit", 16, |b| b.keys("H"));
+        b.step("signals: byte order", |b| b.keys("o"));
+        b.repeat("signals: next type", 4, |b| b.keys("t"));
+        b.step("signals: split into flags", |b| b.keys("b"));
+        b.repeat("signals: move the cursor", 20, |b| b.keys("j"));
+        b.step("signals: graph line", |b| b.keys("g"));
+        b.step("signals: graph histogram", |b| b.keys("g"));
+        b.step("signals: graph waterfall", |b| b.keys("g"));
+        b.repeat("signals: seek +1 s", 50, |b| b.keys("right"));
+        b.repeat("signals: zoom in", 6, |b| b.keys("z"));
+        b.repeat("signals: seek +1 s, zoomed", 50, |b| b.keys("right"));
+        b.step("signals: play", |b| b.keys("space"));
+        b.repeat("signals: playback frame, zoomed (16 ms)", 200, |b| b.app.tick(Duration::from_millis(16)));
+        b.step("signals: pause", |b| b.keys("space"));
+        b.step("signals: whole capture again", |b| b.keys("esc"));
+        b.repeat("signals: undo", 20, |b| b.keys("u"));
+        b.step("back to playback", |b| b.keys("1"));
+    }
+
     if let Some(dir) = std::env::var_os("BENCH_OUT") {
         let out = Path::new(&dir).join("bench_ui_export.log");
         b.step("export the capture as a log", |b| {
