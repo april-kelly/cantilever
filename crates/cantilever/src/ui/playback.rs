@@ -272,7 +272,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 inner.x + 2,
                 y + 2,
                 inner.width.saturating_sub(2),
-                "o  open a candump log (also .gz / .zst)",
+                "o  open a candump log (also .gz / .zst) or import a .dbc",
                 theme.text(),
             );
             put(

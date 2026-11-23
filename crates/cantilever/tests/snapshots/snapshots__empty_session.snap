@@ -8,7 +8,7 @@ expression: h.screen()
 ┃                                                                  ┃│ edit what is known about it. │
 ┃  No capture open.                                                ┃│                              │
 ┃                                                                  ┃│                              │
-┃  o  open a candump log (also .gz / .zst)                         ┃│                              │
+┃  o  open a candump log (also .gz / .zst) or import a .dbc        ┃│                              │
 ┃  :project <file>  open a saved project                           ┃│                              │
 ┃  ?  all keys                                                     ┃│                              │
 ┃                                                                  ┃│                              │

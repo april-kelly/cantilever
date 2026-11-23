@@ -143,6 +143,9 @@ fn merge_view() {
 fn empty_and_narrow() {
     let mut h = Harness::new(100, 16);
     assert_snapshot!("empty_session", h.screen());
+    // The whole hint of the open dialog fits, also at the reference width.
+    h.keys("o");
+    assert_snapshot!("open_dialog", h.screen());
     let mut h = Harness::with(80, 20, &["idle.log"]);
     h.keys("end");
     assert_snapshot!("narrow_playback", h.screen());

@@ -506,7 +506,8 @@ fn mixed_log_shows_errors_and_special_frames() {
     assert_eq!(cap.parse_error_count, 3);
     h.command("errors");
     let s = h.screen();
-    assert!(s.contains("3 malformed lines"), "{s}");
+    // The heading starts with the fixture's path, so where it wraps depends on the checkout.
+    assert!(s.contains("3 malformed"), "{s}");
     assert!(
         s.contains("line 8: no (timestamp)")
             && s.contains("line 10: malformed payload")

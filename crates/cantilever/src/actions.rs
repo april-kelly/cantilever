@@ -28,13 +28,13 @@ use crate::popup::{
     PickerKind, Popup, PromptKind, TextEdit, TextTarget,
 };
 use crate::ui::bits::BitSel;
-use crate::util::{TimeSpec, fmt_offset, fmt_time, parse_bitrate, parse_offset, parse_time};
+use crate::util::{TimeSpec, expand_home, fmt_offset, fmt_time, is_dbc, parse_bitrate, parse_offset, parse_time};
 
 /// The commands of the `:` line, with a one-line description each.
 pub const COMMANDS: &[(&str, &str)] = &[
     ("w [file]", "save the project (optionally under a new name)"),
     ("q", "quit; q! discards changes, wq saves first"),
-    ("open <file>...", "add capture files"),
+    ("open <file>...", "add capture files; .dbc files are imported"),
     ("project <file>", "open another project"),
     ("close [capture]", "remove a capture from the project"),
     ("reload [capture]", "re-read a capture from disk"),
@@ -426,11 +426,45 @@ impl App {
             .map(|p| format!("{}/", p.display()))
             .unwrap_or_default();
         self.popups.push(Popup::prompt(
-            "Open capture",
-            "candump log (.gz/.zst ok); Tab completes; several files separated by spaces",
+            "Open capture or DBC",
+            "candump logs (plain, .gz, .zst) open as captures; .dbc files are imported into the project.\n\
+             Separate files with spaces. Tab completes. Relative paths start at the working directory.",
             &dir,
             PromptKind::OpenCapture,
         ));
+    }
+
+    /// Open files the user named: `.dbc` files are imported into the project,
+    /// everything else is added as a capture. Relative paths are resolved
+    /// against the working directory. Nothing is opened unless every file
+    /// exists and every DBC parses.
+    pub fn open_files(&mut self, files: &[PathBuf]) -> Result<(), String> {
+        if files.is_empty() {
+            return Err("enter one or more file names".into());
+        }
+        for f in files {
+            // Reason first: long paths get cut off on the status line.
+            let problem = if f.is_dir() {
+                "is a directory"
+            } else if !f.exists() {
+                "no such file"
+            } else {
+                continue;
+            };
+            return Err(match std::env::current_dir() {
+                Ok(cwd) if f.is_relative() => format!("{problem}: {} (relative to {})", f.display(), cwd.display()),
+                _ => format!("{problem}: {}", f.display()),
+            });
+        }
+        let mut imports = Vec::new();
+        for f in files.iter().filter(|f| is_dbc(f)) {
+            imports.push((f.clone(), self.read_dbc(f)?));
+        }
+        for f in files.iter().filter(|f| !is_dbc(f)) {
+            self.add_capture_path(f, None);
+        }
+        self.queue_imports(imports);
+        Ok(())
     }
 
     // -------------------------------------------------------------- playback
@@ -1338,24 +1372,44 @@ impl App {
         }
     }
 
+    /// Parse a DBC file with the project's import settings.
+    pub fn read_dbc(&self, path: &Path) -> Result<cantilever_dbc::Imported, String> {
+        let opts = ImportOptions { name_pattern: self.project.dbc_settings.name_pattern.clone() };
+        cantilever_dbc::import_file(path, &opts).map_err(|e| match e {
+            // The I/O error names the file itself.
+            cantilever_dbc::ImportError::Io { .. } => e.to_string(),
+            _ => format!("{}: {e}", path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()),
+        })
+    }
+
     /// Read a DBC and merge it, asking about conflicts.
     pub fn import_dbc(&mut self, path: &Path) -> Result<(), String> {
-        let opts = ImportOptions { name_pattern: self.project.dbc_settings.name_pattern.clone() };
-        let imported = cantilever_dbc::import_file(path, &opts).map_err(|e| e.to_string())?;
-        let plan = merge::plan(&self.project, &imported);
-        if plan.conflicts.is_empty() {
-            self.finish_import(path, &imported, &plan, &[]);
-        } else {
-            let resolutions = vec![Resolution::KeepMine; plan.conflicts.len()];
-            self.popups.push(Popup::Merge(Box::new(Merge {
-                path: path.to_path_buf(),
-                imported,
-                plan,
-                resolutions,
-                cursor: 0,
-            })));
-        }
+        let imported = self.read_dbc(path)?;
+        self.queue_imports(vec![(path.to_path_buf(), imported)]);
         Ok(())
+    }
+
+    /// Merge parsed DBC files into the project, in order.
+    pub fn queue_imports(&mut self, imports: Vec<(PathBuf, cantilever_dbc::Imported)>) {
+        self.pending_imports.extend(imports);
+        self.advance_imports();
+    }
+
+    /// Merge the queued DBC files until one of them needs a decision. Each
+    /// merge is planned against the project the previous one left behind, so
+    /// the queue waits while a merge review (or any question that may replace
+    /// the project, such as recovering an autosave) is open.
+    pub fn advance_imports(&mut self) {
+        while !self.popups.iter().any(|p| matches!(p, Popup::Merge(_) | Popup::Confirm(_))) {
+            let Some((path, imported)) = self.pending_imports.pop_front() else { break };
+            let plan = merge::plan(&self.project, &imported);
+            if plan.conflicts.is_empty() {
+                self.finish_import(&path, &imported, &plan, &[]);
+            } else {
+                let resolutions = vec![Resolution::KeepMine; plan.conflicts.len()];
+                self.popups.push(Popup::Merge(Box::new(Merge { path, imported, plan, resolutions, cursor: 0 })));
+            }
+        }
     }
 
     pub fn finish_import(
@@ -1507,7 +1561,7 @@ impl App {
                 if rest.is_empty() {
                     self.save();
                 } else {
-                    self.save_project(Path::new(rest)).map_err(|e| e.to_string())?;
+                    self.save_project(&expand_home(rest)).map_err(|e| e.to_string())?;
                     self.info(format!("Saved {rest}"));
                 }
             }
@@ -1516,13 +1570,12 @@ impl App {
             "wq" | "x" => self.confirm(ConfirmAction::SaveAndQuit),
             "open" | "add" | "o" => {
                 need(1, "open <file>...")?;
-                for a in &args {
-                    self.add_capture_path(Path::new(a), None);
-                }
+                let files: Vec<PathBuf> = args.iter().map(|a| expand_home(a)).collect();
+                self.open_files(&files)?;
             }
             "project" | "e" | "edit" => {
                 need(1, "project <file>")?;
-                self.open_project(Path::new(rest)).map_err(|e| e.to_string())?;
+                self.open_project(&expand_home(rest)).map_err(|e| e.to_string())?;
             }
             "close" => {
                 let slot = self.capture_arg(args.first().copied())?;
@@ -1638,7 +1691,8 @@ impl App {
                     let path = match args.get(1) {
                         Some(p) => {
                             // Remember where exports go, like the dialog does.
-                            let abs = std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p));
+                            let p = expand_home(p);
+                            let abs = std::path::absolute(&p).unwrap_or(p);
                             if self.project.dbc_settings.output.as_ref() != Some(&abs) {
                                 self.project.dbc_settings.output = Some(abs.clone());
                                 self.dirty = true;
@@ -1652,12 +1706,12 @@ impl App {
                 Some("compare") => {
                     need(2, "export compare <file.csv>")?;
                     let csv = self.compare_csv();
-                    std::fs::write(args[1], &csv).map_err(|e| format!("{}: {e}", args[1]))?;
+                    std::fs::write(expand_home(args[1]), &csv).map_err(|e| format!("{}: {e}", args[1]))?;
                     self.info(format!("Wrote {} rows to {}", csv.lines().count().saturating_sub(1), args[1]));
                 }
                 Some("log") => {
                     need(2, "export log <file>")?;
-                    self.export_log(self.current, Path::new(args[1]))?;
+                    self.export_log(self.current, &expand_home(args[1]))?;
                 }
                 _ => return Err("usage: :export dbc [file] | compare <file.csv> | log <file>".into()),
             },
@@ -1665,7 +1719,7 @@ impl App {
                 if args.first().copied() != Some("dbc") || args.len() < 2 {
                     return Err("usage: :import dbc <file>".into());
                 }
-                self.import_dbc(Path::new(args[1]))?;
+                self.import_dbc(&expand_home(args[1]))?;
             }
             "protocol" => {
                 let protocol = match args.first().copied() {
@@ -1685,7 +1739,7 @@ impl App {
             }
             "names" => {
                 need(1, "names <file.csv>")?;
-                self.load_names(Path::new(rest))?;
+                self.load_names(&expand_home(rest))?;
             }
             "apply-names" => self.apply_names(args.first().copied() == Some("all"))?,
             "j1939-nodes" => self.nodes_from_claims()?,

@@ -66,6 +66,104 @@ fn open_dialog_with_completion_and_errors() {
     assert_eq!(h.app.label(1), "idle-2");
 }
 
+/// What a dialog says: the rows between its side borders, as one line of text.
+fn dialog_text(screen: &str) -> String {
+    let rows: Vec<&str> = screen
+        .lines()
+        .filter_map(|l| {
+            // The focused table behind the dialog is drawn with the same border.
+            let parts: Vec<&str> = l.split('┃').collect();
+            parts.get(if parts.len() > 3 { 2 } else { 1 }).copied()
+        })
+        .collect();
+    rows.join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn open_dialog_shows_its_instructions_in_full() {
+    for (w, hgt) in [(80, 24), (100, 30), (110, 30), (200, 60)] {
+        let mut h = Harness::new(w, hgt);
+        h.keys("o");
+        let Some(cantilever::popup::Popup::Prompt(p)) = h.app.popups.last() else { panic!("no open dialog") };
+        let hint = p.hint.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(hint.contains(".dbc") && hint.contains("Tab completes"), "{hint}");
+        let s = h.screen();
+        assert!(dialog_text(&s).contains(&hint), "the hint is cut off at {w}x{hgt}\n{s}");
+        assert!(s.lines().all(|l| l.chars().count() <= w as usize));
+        // An error replaces the hint and is shown in full as well, however long the path.
+        let missing = format!("{}/no/such/directory/{}/capture.log", data("").display(), "deeper/".repeat(12));
+        h.text(&missing).keys("enter");
+        let s = h.screen();
+        assert!(dialog_text(&s).replace(' ', "").contains(&format!("nosuchfile:{missing}")), "{w}x{hgt}\n{s}");
+        // So are more Tab candidates than fit on one row.
+        h.keys("ctrl-u").text(&format!("{}/", data("").display())).keys("tab");
+        let s = dialog_text(&h.screen());
+        for name in ["brake.log", "brake.log.zst", "generate.py", "idle.log.gz", "j1939_names.csv", "mixed.log"] {
+            assert!(s.contains(name), "{name} is missing at {w}x{hgt}\n{}", h.screen());
+        }
+    }
+}
+
+#[test]
+fn open_command_resolves_relative_paths() {
+    // Tests run in the package directory; the sample logs are two levels up.
+    let cwd = std::env::current_dir().unwrap();
+    assert!(cwd.join("../../tests/data/idle.log").is_file(), "unexpected working directory {}", cwd.display());
+    let logs = cwd.parent().unwrap().parent().unwrap().join("tests/data");
+    let mut h = Harness::new(110, 30);
+    for (typed, file) in [
+        ("../../tests/data/idle.log", "idle.log"),
+        ("./../../tests/data/brake.log", "brake.log"),
+        ("../../tests/data/../data/./mixed.log", "mixed.log"),
+        ("tests/../../../tests/data/idle.log.gz", "idle.log.gz"),
+    ] {
+        h.command(&format!("open {typed}"));
+        h.app.wait_for_loads();
+        assert!(h.status().starts_with("Loaded "), "{typed}: {}", h.status());
+        // The project keeps a clean absolute path, whatever was typed.
+        assert_eq!(h.app.project.captures.last().unwrap().path, logs.join(file), "{typed}");
+    }
+    assert_eq!(h.app.ready_slots().len(), 4);
+    // Several at once, relative and absolute mixed.
+    h.command(&format!("open ../../tests/data/j1939.log {}", data("idle.log.gz").display()));
+    h.app.wait_for_loads();
+    assert_eq!(h.app.ready_slots().len(), 6);
+    assert_eq!(h.app.project.captures[4].path, logs.join("j1939.log"));
+    // A relative path that leads nowhere says where it was looked for and opens nothing.
+    h.command("open ../../tests/data/idle.log ../tests/data/idle.log");
+    assert_eq!(
+        h.status(),
+        format!("no such file: ../tests/data/idle.log (relative to {})", cwd.display()),
+        "{}",
+        h.status()
+    );
+    h.command("open ../../tests/data");
+    assert!(h.status().starts_with("is a directory: ../../tests/data (relative to "), "{}", h.status());
+    h.command("open");
+    assert!(h.status().contains("usage: :open"), "{}", h.status());
+    assert_eq!(h.app.project.captures.len(), 6);
+    // Tab completes relative paths on the command line and in the dialog.
+    h.keys(":").text("open ../../tests/data/bra").keys("tab");
+    let last = h.screen().lines().last().unwrap().to_string();
+    assert!(last.starts_with(":open ../../tests/data/brake.log") && last.contains("brake.log.zst"), "{last}");
+    h.keys("esc o ctrl-u").text("../../tests/data/mix").keys("tab enter");
+    h.app.wait_for_loads();
+    assert_eq!(h.app.project.captures.last().unwrap().path, logs.join("mixed.log"));
+    // A project saved elsewhere refers to the logs directly, not by way of this directory,
+    // and finds them again.
+    let dir = std::env::temp_dir().join(format!("cantilever-it-relative-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = dir.join("relative.cantilever.toml");
+    h.command(&format!("w {}", project.display()));
+    let toml = std::fs::read_to_string(&project).unwrap();
+    let mut again = Harness::new(110, 30);
+    again.app.open_project(&project).unwrap();
+    again.app.wait_for_loads();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(toml.contains("tests/data/idle.log\"") && !toml.contains("crates"), "{toml}");
+    assert_eq!(again.app.ready_slots().len(), 7);
+}
+
 #[test]
 fn loading_shows_progress_then_the_capture() {
     let mut h = Harness::new(110, 30);

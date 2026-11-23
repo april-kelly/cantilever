@@ -24,6 +24,8 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
     // Ctrl-C always asks to leave, whatever is open.
     if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
         app.popups.clear();
+        // A merge review that is thrown away takes the imports behind it along.
+        app.pending_imports.clear();
         app.request_quit();
         return;
     }

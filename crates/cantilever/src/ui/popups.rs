@@ -130,20 +130,54 @@ fn draw_confirm(frame: &mut Frame, app: &App, area: Rect, p: &Confirm) {
     put(buf, x + 1, y, inner.right().saturating_sub(x + 1), "cancel", theme.text());
 }
 
+/// Most rows of Tab candidates a prompt shows before it ends the list with `…`.
+const MAX_COMPLETION_ROWS: usize = 4;
+
+/// Tab candidates laid out in rows of `width` columns; when the rows run
+/// out, the last one says how many candidates are not shown.
+fn completion_rows(candidates: &[String], width: usize) -> Vec<String> {
+    let mut rows: Vec<String> = Vec::new();
+    for (i, c) in candidates.iter().enumerate() {
+        let len = c.chars().count();
+        if let Some(row) = rows.last_mut().filter(|r| r.chars().count() + 2 + len <= width) {
+            row.push_str("  ");
+            row.push_str(c);
+        } else if rows.len() < MAX_COMPLETION_ROWS {
+            rows.push(c.clone());
+        } else if let Some(row) = rows.last_mut() {
+            let more = format!(" … +{}", candidates.len() - i);
+            let keep = width.saturating_sub(more.chars().count());
+            *row = row.chars().take(keep).chain(more.chars()).collect();
+            break;
+        }
+    }
+    rows
+}
+
 fn draw_prompt(frame: &mut Frame, app: &App, area: Rect, p: &Prompt, active: bool) {
     let theme = app.theme;
-    let extra = if p.completions.is_empty() { 0 } else { 1 };
-    let inner = frame_box(frame, &theme, area, 72.min(area.width.saturating_sub(4)), 4 + extra, &p.title);
-    let buf = frame.buffer_mut();
-    let input = Rect { x: inner.x + 1, y: inner.y, width: inner.width.saturating_sub(2), height: 1 };
-    let cursor = p.input.render(buf, input, theme.selected());
+    // Path prompts are wider: paths are long, and so is what there is to say about them.
+    let w = if p.kind.is_path() { 104 } else { 72 }.min(area.width.saturating_sub(4));
+    let text_w = w.saturating_sub(4) as usize;
+    // The hint (or the error that replaces it) is shown in full, on as many rows as it takes.
     let (text, style) = match &p.error {
         Some(e) => (e.as_str(), theme.error()),
         None => (p.hint.as_str(), theme.dim()),
     };
-    put(buf, inner.x + 1, inner.y + 1, inner.width.saturating_sub(2), text, style);
-    if extra == 1 {
-        put(buf, inner.x + 1, inner.y + 2, inner.width.saturating_sub(2), &p.completions.join("  "), theme.accent());
+    let mut lines = wrap(text, text_w);
+    if lines.is_empty() {
+        // A prompt without a hint keeps the row its errors appear on.
+        lines.push(String::new());
+    }
+    let completions = completion_rows(&p.completions, text_w);
+    let h = (3 + lines.len() + completions.len()).min(area.height.saturating_sub(2) as usize) as u16;
+    let inner = frame_box(frame, &theme, area, w, h, &p.title);
+    let buf = frame.buffer_mut();
+    let input = Rect { x: inner.x + 1, y: inner.y, width: inner.width.saturating_sub(2), height: 1 };
+    let cursor = p.input.render(buf, input, theme.selected());
+    let rows = lines.iter().map(|l| (l, style)).chain(completions.iter().map(|c| (c, theme.accent())));
+    for (y, (line, style)) in (inner.y + 1..inner.bottom()).zip(rows) {
+        put(buf, inner.x + 1, y, inner.width.saturating_sub(2), line, style);
     }
     if active {
         frame.set_cursor_position(cursor);

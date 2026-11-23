@@ -1,5 +1,9 @@
 //! Small formatting and parsing helpers shared by the views.
 
+use std::path::{Path, PathBuf};
+
+use cantilever_core::project::clean_path;
+
 /// `mm:ss.mmm`, or `h:mm:ss.mmm` past one hour.
 pub fn fmt_time(us: u64) -> String {
     let ms = us / 1000;
@@ -184,10 +188,45 @@ pub fn parse_bitrate(s: &str) -> Option<u32> {
     (1.0..=20e6).contains(&bps).then(|| bps.round() as u32)
 }
 
+/// A path as the user typed it, with a leading `~` replaced by the home
+/// directory. Relative paths stay relative (to the working directory).
+pub fn expand_home(path: &str) -> PathBuf {
+    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else { return PathBuf::from(path) };
+    match path.strip_prefix('~') {
+        Some("") => PathBuf::from(home),
+        Some(rest) if rest.starts_with(['/', std::path::MAIN_SEPARATOR]) => {
+            PathBuf::from(home).join(rest.trim_start_matches(['/', std::path::MAIN_SEPARATOR]))
+        }
+        _ => PathBuf::from(path),
+    }
+}
+
+/// An absolute path without `.` or `..` for a file the user named, relative
+/// paths being resolved against the working directory. This is what the
+/// project stores, so that it does not depend on where cantilever was started.
+pub fn absolute_clean(path: &Path) -> PathBuf {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let clean = clean_path(&abs);
+    if !abs.components().any(|c| c == std::path::Component::ParentDir) {
+        return clean;
+    }
+    // `link/..` is the parent of the link's target to the OS but of the link
+    // itself to `clean_path`. Where the two disagree the OS is right.
+    match std::fs::canonicalize(&abs) {
+        Ok(real) if std::fs::canonicalize(&clean).ok().as_ref() != Some(&real) => real,
+        _ => clean,
+    }
+}
+
+/// Whether a file is a CAN database rather than a capture, going by its name.
+pub fn is_dbc(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dbc"))
+}
+
 /// Complete a partial path: returns the candidates and the longest common
 /// completion. Directories get a trailing separator.
 pub fn complete_path(partial: &str) -> (Vec<String>, String) {
-    use std::path::{MAIN_SEPARATOR, Path};
+    use std::path::MAIN_SEPARATOR;
     let expanded = if let Some(rest) = partial.strip_prefix("~/") {
         match std::env::var_os("HOME") {
             Some(home) => format!("{}/{rest}", home.to_string_lossy()),
@@ -313,6 +352,57 @@ mod tests {
         assert_eq!(parse_bitrate("0"), None);
         assert_eq!(parse_bitrate("fast"), None);
         assert_eq!(parse_bitrate("999M"), None);
+    }
+
+    #[test]
+    fn home_is_expanded_only_at_the_start() {
+        let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from) else { return };
+        assert_eq!(expand_home("~"), home);
+        assert_eq!(expand_home("~/logs/idle.log"), home.join("logs/idle.log"));
+        assert_eq!(expand_home("~//logs"), home.join("logs"));
+        // Other users' homes, relative and absolute paths are left alone.
+        for same in ["~root/x.log", "logs/~/x.log", "../x.log", "./x.log", "x~", "/tmp/x.log", ""] {
+            assert_eq!(expand_home(same), PathBuf::from(same), "{same}");
+        }
+    }
+
+    #[test]
+    fn databases_are_recognised_by_extension() {
+        for yes in ["car.dbc", "CAR.DBC", "../dir.d/car.Dbc", "/tmp/a.log.dbc"] {
+            assert!(is_dbc(Path::new(yes)), "{yes}");
+        }
+        for no in ["car.log", "dbc", "car.dbc.gz", "car.dbc/idle.log", "cardbc", ".dbc"] {
+            assert!(!is_dbc(Path::new(no)), "{no}");
+        }
+    }
+
+    #[test]
+    fn user_paths_become_absolute_and_clean() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(absolute_clean(Path::new("logs/idle.log")), cwd.join("logs/idle.log"));
+        assert_eq!(absolute_clean(Path::new("./logs/../idle.log")), cwd.join("idle.log"));
+        assert_eq!(absolute_clean(Path::new("../idle.log")), cwd.parent().unwrap().join("idle.log"));
+        assert_eq!(absolute_clean(&cwd.join("a/./b/../c.log")), cwd.join("a/c.log"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dot_dot_after_a_symlink_follows_the_file_system() {
+        let dir = std::env::temp_dir().join(format!("cantilever-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real/deep")).unwrap();
+        std::fs::create_dir_all(dir.join("links")).unwrap();
+        std::fs::write(dir.join("real/x.log"), "").unwrap();
+        std::os::unix::fs::symlink(dir.join("real/deep"), dir.join("links/deep")).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        // links/deep/.. is real/, not links/: folding the `..` textually would name a file that is not there.
+        assert_eq!(absolute_clean(&dir.join("links/deep/../x.log")), dir.join("real/x.log"));
+        // Without `..` a symlink is kept as the user wrote it.
+        assert_eq!(absolute_clean(&dir.join("links/./deep")), dir.join("links/deep"));
+        // Where both readings agree, or the file does not exist yet, the path is simply tidied.
+        assert_eq!(absolute_clean(&dir.join("real/deep/../x.log")), dir.join("real/x.log"));
+        assert_eq!(absolute_clean(&dir.join("real/nope/../new.log")), dir.join("real/new.log"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

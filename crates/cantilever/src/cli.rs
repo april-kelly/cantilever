@@ -19,7 +19,7 @@ use crate::app::App;
 use crate::config::Config;
 use crate::popup::{Confirm, ConfirmAction, LineKind, Popup};
 use crate::theme::{ColourMode, Theme};
-use crate::util::{fmt_period, fmt_rate, fmt_time, parse_bitrate};
+use crate::util::{fmt_period, fmt_rate, fmt_time, is_dbc, parse_bitrate};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -32,8 +32,12 @@ pub struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
 
-    /// candump logs to open (plain, .gz or .zst)
+    /// candump logs to open (plain, .gz or .zst); .dbc files are imported into the project
     files: Vec<PathBuf>,
+
+    /// DBC file to import into the project, whatever its extension (repeatable)
+    #[arg(long, value_name = "FILE")]
+    dbc: Vec<PathBuf>,
 
     /// Project file (*.cantilever.toml) to open
     #[arg(short, long, value_name = "FILE")]
@@ -410,9 +414,10 @@ fn export_cmd(cli: &Cli) -> Result<ExitCode, String> {
     }
 }
 
-fn run_tui(cli: &Cli) -> Result<ExitCode, String> {
+/// The session the interactive UI starts with: the project, captures, DBC
+/// files and options named on the command line.
+fn session(cli: &Cli) -> Result<App, String> {
     let config = load_config(&cli.common)?;
-    init_logging(cli.common.log_file.as_deref())?;
     let mut app = App::new(config);
     if let Some(theme) = app.config.theme {
         app.theme = Theme::new(theme);
@@ -425,13 +430,20 @@ fn run_tui(cli: &Cli) -> Result<ExitCode, String> {
             app.project_path = Some(std::path::absolute(p).unwrap_or_else(|_| p.clone()));
         }
     }
-    for f in &cli.files {
+    for f in cli.files.iter().chain(&cli.dbc) {
         if !f.is_file() {
             return Err(format!("{}: no such file", f.display()));
         }
     }
+    // Databases are read before anything is opened, so a broken one stops the start.
+    let (dbcs, logs): (Vec<&PathBuf>, Vec<&PathBuf>) = cli.files.iter().partition(|f| is_dbc(f));
+    let imports = dbcs
+        .into_iter()
+        .chain(&cli.dbc)
+        .map(|f| app.read_dbc(f).map(|imported| (f.clone(), imported)))
+        .collect::<Result<Vec<_>, _>>()?;
     app.split_on_load = cli.split_iface;
-    for f in &cli.files {
+    for f in &logs {
         app.add_capture_path(f, cli.iface.clone());
     }
     for spec in &cli.bitrate {
@@ -463,7 +475,7 @@ fn run_tui(cli: &Cli) -> Result<ExitCode, String> {
         app.set_filter(f).map_err(|e| format!("--filter: {e}"))?;
     }
     // Opening files is not an edit the user needs to be asked about on quit.
-    if cli.project.is_none() || cli.files.is_empty() {
+    if cli.project.is_none() || logs.is_empty() {
         app.dirty = false;
     }
     app.status = None;
@@ -484,6 +496,15 @@ fn run_tui(cli: &Cli) -> Result<ExitCode, String> {
             scroll: 0,
         }));
     }
+    // Importing is an edit (and one undo step per file). It comes last: the
+    // merge waits for the answer about the autosave, which may replace the project.
+    app.queue_imports(imports);
+    Ok(app)
+}
+
+fn run_tui(cli: &Cli) -> Result<ExitCode, String> {
+    init_logging(cli.common.log_file.as_deref())?;
+    let mut app = session(cli)?;
 
     let mut terminal = ratatui::try_init().map_err(|e| format!("cannot set up the terminal: {e}"))?;
     let mouse = app.config.mouse;
@@ -550,5 +571,58 @@ mod tests {
         assert!(matches!(cli.command, Some(Command::Compare { csv: true, by: ByArg::Pgn, .. })));
         assert!(Cli::try_parse_from(["cantilever", "compare", "only-one.log"]).is_err());
         assert!(Cli::try_parse_from(["cantilever", "export"]).is_err());
+        let cli = Cli::try_parse_from(["cantilever", "a.log", "car.dbc", "--dbc", "x.txt", "--dbc", "y"]).unwrap();
+        assert_eq!((cli.files.len(), cli.dbc.len()), (2, 2));
+    }
+
+    #[test]
+    fn dbc_files_on_the_command_line_are_imported() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let log = root.join("tests/data/idle.log");
+        let dbc = root.join("crates/cantilever-dbc/tests/data/sample.dbc");
+        let dir = std::env::temp_dir().join(format!("cantilever-cli-dbc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The same database under a name that does not give it away.
+        let plain = dir.join("database.txt");
+        std::fs::copy(&dbc, &plain).unwrap();
+        let start = |args: &[&Path]| {
+            let args = [Path::new("cantilever"), Path::new("--no-config")].into_iter().chain(args.iter().copied());
+            session(&Cli::try_parse_from(args).unwrap())
+        };
+        let engine = MessageKey::standard(201);
+
+        // By extension among the files: the log is a capture, the DBC is not.
+        let mut app = start(&[&log, &dbc]).unwrap();
+        let said = app.status.as_ref().map(|s| s.text.clone()).unwrap_or_default();
+        assert!(said.starts_with("Imported sample.dbc: 5 new"), "{said}");
+        assert!(app.popups.is_empty());
+        app.wait_for_loads();
+        assert_eq!(app.project.captures.len(), 1);
+        assert_eq!(app.project.name(engine), Some("EngineData"));
+        // Unlike opening a log, an import is something to save.
+        assert!(app.dirty);
+        assert!(!start(&[&log]).unwrap().dirty);
+
+        // By option, whatever the file is called; without it the file is taken for a log.
+        let app = start(&[Path::new("--dbc"), &plain]).unwrap();
+        assert!(app.project.captures.is_empty());
+        assert_eq!(app.project.name(engine), Some("EngineData"));
+        let mut app = start(&[&plain]).unwrap();
+        app.wait_for_loads();
+        assert_eq!((app.project.captures.len(), app.project.name(engine)), (1, None));
+
+        // A relative path works like an absolute one.
+        let cwd = std::env::current_dir().unwrap();
+        let relative = cantilever_core::project::relative_to(&crate::util::absolute_clean(&dbc), &cwd);
+        assert!(relative.is_relative(), "{}", relative.display());
+        assert_eq!(start(&[&relative]).unwrap().project.name(engine), Some("EngineData"));
+
+        // Nothing starts with a database that is missing or broken.
+        let broken = dir.join("broken.dbc");
+        std::fs::write(&broken, "BO_ this is not dbc").unwrap();
+        let err = |args: &[&Path]| start(args).err().expect("refused");
+        assert!(err(&[&log, &broken]).contains("broken.dbc: not a valid DBC file"));
+        assert!(err(&[Path::new("--dbc"), &dir.join("absent.dbc")]).contains("absent.dbc: no such file"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

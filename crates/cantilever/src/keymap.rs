@@ -51,7 +51,7 @@ actions! {
     ViewCompare => "view-compare", "Switch to the Compare view";
     FocusNext => "focus-next", "Focus the next pane";
     FocusPrev => "focus-prev", "Focus the previous pane";
-    Open => "open", "Open or add a capture file";
+    Open => "open", "Open capture files or import a DBC";
     Export => "export", "Export DBC";
     Filter => "filter", "Edit the filter";
     Command => "command", "Open the command line";

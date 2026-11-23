@@ -1108,12 +1108,37 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// Remove `.` components and fold `..` into the component before it, without
+/// touching the file system (so a `..` that follows a symbolic link is folded
+/// like any other). `..` at the root is dropped; leading `..` of a relative
+/// path are kept.
+pub fn clean_path(path: &Path) -> PathBuf {
+    let mut out: Vec<Component> = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => match out.last() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => out.push(c),
+            },
+            _ => out.push(c),
+        }
+    }
+    if out.is_empty() { PathBuf::from(".") } else { out.iter().map(|c| c.as_os_str()).collect() }
+}
+
 /// Express `path` relative to `base` when both are absolute and share a root;
 /// otherwise return it unchanged.
 pub fn relative_to(path: &Path, base: &Path) -> PathBuf {
     if !path.is_absolute() || !base.is_absolute() {
         return path.to_path_buf();
     }
+    // Compare component by component only once `..` is out of the way:
+    // `/a/proj/..` is `/a`, not a directory two levels below it.
+    let (path, base) = (&clean_path(path), &clean_path(base));
     let p: Vec<Component> = path.components().collect();
     let b: Vec<Component> = base.components().collect();
     // Different roots or drive prefixes: keep the absolute path.
@@ -1407,6 +1432,25 @@ confidence = "guess"
         assert_eq!(rel("/a/b", "/a/b"), ".");
         assert_eq!(rel("rel/x.log", "/a/b"), "rel/x.log");
         assert_eq!(rel("/x.log", "/a"), "../x.log");
+        // `..` and `.` in either argument are resolved before comparing.
+        assert_eq!(rel("/a/logs/x.log", "/a/proj/.."), "logs/x.log");
+        assert_eq!(rel("/a/proj/../logs/./x.log", "/a/proj"), "../logs/x.log");
+        assert_eq!(rel("/a/b/../../c/x.log", "/d"), "../c/x.log");
+    }
+
+    #[test]
+    fn cleaned_paths() {
+        if cfg!(windows) {
+            return;
+        }
+        let clean = |p: &str| clean_path(Path::new(p)).to_string_lossy().into_owned();
+        assert_eq!(clean("/a/./b/../c/x.log"), "/a/c/x.log");
+        assert_eq!(clean("/a/b/"), "/a/b");
+        assert_eq!(clean("/../x.log"), "/x.log");
+        assert_eq!(clean("../logs/../x.log"), "../x.log");
+        assert_eq!(clean("../../x.log"), "../../x.log");
+        assert_eq!(clean("./x.log"), "x.log");
+        assert_eq!(clean("a/.."), ".");
     }
 
     #[test]

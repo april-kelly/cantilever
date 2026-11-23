@@ -497,8 +497,133 @@ CM_ BO_ 201 \"Engine speed and load\";\n",
     assert!(h.status().contains("not a valid DBC file"), "{}", h.status());
 }
 
+/// A small database: `BO_ <id> <name>` with one 8-bit signal each.
+fn write_dbc(path: &Path, messages: &[(u32, &str, &str)]) {
+    let mut text = String::from("VERSION \"\"\n\nBU_: ECM\n\n");
+    for (id, name, signal) in messages {
+        text.push_str(&format!("BO_ {id} {name}: 8 ECM\n SG_ {signal} : 0|8@1+ (1,0) [0|255] \"\" Vector__XXX\n\n"));
+    }
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn open_dialog_and_open_command_import_dbc_files() {
+    let dir = Scratch::new("open-dbc");
+    let dbc = dir.path("vendor.dbc");
+    write_dbc(&dbc, &[(0x0C9, "EngineData", "Rpm"), (0x1A0, "BrakeStatus", "PedalPos")]);
+    // The dialog: a database and a log in one go.
+    let mut h = Harness::new(120, 40);
+    h.keys("o").text(&format!("{} {}", dbc.display(), dir.path("idle.log").display())).keys("enter");
+    assert!(h.app.popups.is_empty(), "{}", h.screen());
+    assert!(h.status().contains("Imported vendor.dbc: 2 new"), "{}", h.status());
+    h.app.wait_for_loads();
+    assert_eq!(h.app.project.captures.len(), 1, "the DBC is not a capture");
+    assert_eq!(h.app.label(0), "idle");
+    assert_eq!(h.app.project.name(ENGINE), Some("EngineData"));
+    assert_eq!(h.app.project.annotation(BRAKE).unwrap().signals[0].name, "PedalPos");
+    assert!(h.app.dirty && h.screen().contains("EngineData"), "{}", h.screen());
+    // One undo step per imported file; the capture stays.
+    h.keys("u");
+    assert!(h.status().contains("Undid: import DBC"), "{}", h.status());
+    assert_eq!(h.app.project.name(ENGINE), None);
+    assert_eq!(h.app.project.captures.len(), 1);
+
+    // The command, with the extension in capitals and the capture list's `a` as a way in.
+    let upper = dir.path("VENDOR2.DBC");
+    write_dbc(&upper, &[(0x2F0, "Lamps", "Left")]);
+    h.command(&format!("open {} {}", upper.display(), dir.path("brake.log").display()));
+    h.app.wait_for_loads();
+    assert_eq!(h.app.project.name(LAMP), Some("Lamps"));
+    assert_eq!(h.app.project.captures.len(), 2);
+    h.keys("u C a ctrl-u").text(&dbc.display().to_string()).keys("enter");
+    assert_eq!(h.app.project.name(ENGINE), Some("EngineData"));
+    assert_eq!(h.app.project.captures.len(), 2);
+    h.keys("esc");
+
+    // A broken database is refused in the dialog, and nothing else in the list is opened.
+    let broken = dir.path("broken.dbc");
+    std::fs::write(&broken, "BO_ this is not dbc").unwrap();
+    h.keys("o ctrl-u").text(&format!("{} {}", dir.path("idle.log").display(), broken.display())).keys("enter");
+    let s = h.screen();
+    assert!(s.contains("broken.dbc: not a valid DBC file"), "{s}");
+    assert_eq!(h.app.popups.len(), 1, "the dialog stays open");
+    assert_eq!(h.app.project.captures.len(), 2);
+    h.keys("esc");
+    h.command(&format!("open {} {}", broken.display(), dir.path("idle.log").display()));
+    assert!(h.status().contains("broken.dbc: not a valid DBC file"), "{}", h.status());
+    assert_eq!(h.app.project.captures.len(), 2);
+    // `:import dbc` takes any file name, and names the file in its error as well.
+    h.command(&format!("import dbc {}", dir.path("idle.log").display()));
+    assert!(h.status().contains("idle.log: not a valid DBC file"), "{}", h.status());
+}
+
+#[test]
+fn several_dbc_files_are_merged_one_after_the_other() {
+    let dir = Scratch::new("open-dbcs");
+    let (first, second, third) = (dir.path("a.dbc"), dir.path("b.dbc"), dir.path("c.dbc"));
+    // `a` conflicts with the project; `b` conflicts with what `a` brings; `c` only adds.
+    write_dbc(&first, &[(0x1A0, "BrakePedal", "Pedal"), (0x0C9, "EngineData", "Rpm")]);
+    write_dbc(&second, &[(0x0C9, "Motor", "Speed"), (0x2F0, "Lamps", "Left")]);
+    write_dbc(&third, &[(0x3E8, "Static", "Byte0")]);
+    let mut h = dir.session();
+    h.app.sel_key = Some(BRAKE);
+    h.keys("n").text("BrakeStatus").keys("enter");
+    h.keys("o ctrl-u").text(&format!("{} {} {}", first.display(), second.display(), third.display())).keys("enter");
+    // Only the first review is open; the other files wait for its outcome.
+    assert_eq!(h.app.popups.len(), 1);
+    let Some(Popup::Merge(m)) = h.app.popups.last() else { panic!("expected the merge view: {}", h.status()) };
+    assert_eq!((m.path.clone(), m.plan.conflicts.len(), m.plan.added.len()), (first.clone(), 1, 1));
+    assert_eq!(h.app.project.name(ENGINE), None);
+    h.keys("t enter");
+    // `b` is planned against the project as `a` left it: EngineData is now ours to disagree about.
+    let Some(Popup::Merge(m)) = h.app.popups.last() else { panic!("expected the second merge: {}", h.status()) };
+    assert_eq!(m.path, second);
+    assert_eq!(m.plan.conflicts.len(), 1, "{:?}", m.plan);
+    assert_eq!(m.plan.conflicts[0].key, ENGINE);
+    assert_eq!(m.plan.added, vec![LAMP]);
+    assert_eq!(h.app.project.name(BRAKE), Some("BrakePedal"));
+    assert_eq!(h.app.project.name(MessageKey::standard(0x3E8)), None, "c.dbc waits its turn");
+    // Keeping ours for the second file; the third then goes in without a question.
+    h.keys("enter");
+    assert!(h.app.popups.is_empty(), "{}", h.screen());
+    assert_eq!(h.app.project.name(ENGINE), Some("EngineData"));
+    assert_eq!(h.app.project.name(LAMP), Some("Lamps"));
+    assert_eq!(h.app.project.name(MessageKey::standard(0x3E8)), Some("Static"));
+    assert!(h.status().contains("Imported c.dbc: 1 new"), "{}", h.status());
+    // Three files, three undo steps.
+    h.keys("u u u");
+    assert_eq!(h.app.project.name(BRAKE), Some("BrakeStatus"));
+    assert_eq!((h.app.project.name(ENGINE), h.app.project.name(LAMP)), (None, None));
+
+    // Cancelling one review skips that file only.
+    h.command(&format!("open {} {}", first.display(), third.display()));
+    h.keys("esc");
+    assert!(h.app.popups.is_empty());
+    assert_eq!(h.app.project.name(BRAKE), Some("BrakeStatus"));
+    assert_eq!(h.app.project.name(MessageKey::standard(0x3E8)), Some("Static"));
+    // Ctrl-C drops the review and everything queued behind it.
+    h.keys("u");
+    h.command(&format!("open {} {}", first.display(), third.display()));
+    h.keys("ctrl-c esc");
+    assert!(h.app.popups.is_empty() && !h.app.quit);
+    assert_eq!(h.app.project.name(MessageKey::standard(0x3E8)), None);
+}
+
 fn cantilever() -> Command {
     Command::new(env!("CARGO_BIN_EXE_cantilever"))
+}
+
+#[test]
+fn cli_refuses_missing_and_broken_dbc_files_before_starting() {
+    let dir = Scratch::new("cli-dbc");
+    let broken = dir.path("broken.dbc");
+    std::fs::write(&broken, "BO_ this is not dbc").unwrap();
+    let (ok, _, err) = run(cantilever().arg("--no-config").arg(dir.path("idle.log")).arg(&broken));
+    assert!(!ok && err.contains("cantilever: broken.dbc: not a valid DBC file"), "{err}");
+    let (ok, _, err) = run(cantilever().arg("--no-config").arg("--dbc").arg(dir.path("idle.log")));
+    assert!(!ok && err.contains("idle.log: not a valid DBC file"), "{err}");
+    let (ok, _, err) = run(cantilever().arg("--no-config").arg("--dbc").arg(dir.path("absent.dbc")));
+    assert!(!ok && err.contains("absent.dbc: no such file"), "{err}");
 }
 
 fn run(cmd: &mut Command) -> (bool, String, String) {

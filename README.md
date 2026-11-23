@@ -35,6 +35,7 @@ cargo build --release
 
 ```
 cantilever [OPTIONS] [FILES]...            open logs (plain, .gz or .zst) in the TUI
+cantilever idle.log brake.log vendor.dbc   .dbc files among them are imported
 cantilever --project car.cantilever.toml       open a saved project
 cantilever summary <FILES>...              per-ID statistics, no TUI
 cantilever compare <A> <B>... [--by pgn] [--csv]
@@ -44,7 +45,8 @@ cantilever export --project p.cantilever.toml --out car.dbc [--include-guesses]
 
 Useful options: `--split-iface` (one capture per interface of a multi-bus
 log), `--iface can1`, `--bitrate 500k` or `--bitrate idle.log=250k` (for bus
-load), `--j1939`, `--names pgns.csv`, `--filter EXPR`, `--cache`, `--theme
+load), `--dbc FILE` (import a DBC whatever its extension; repeatable),
+`--j1939`, `--names pgns.csv`, `--filter EXPR`, `--cache`, `--theme
 auto|truecolor|256|mono`, `--log-file FILE`.
 
 ### Input formats
@@ -104,7 +106,7 @@ message in either view.
 | `V` | mark rows for bulk tagging |
 | `/`, `:` | edit the filter, command line |
 | `u`, `Ctrl-r` | undo, redo |
-| `Ctrl-s`, `E`, `o` | save the project, export DBC, open more files |
+| `Ctrl-s`, `E`, `o` | save the project, export DBC, open more files (logs, or DBC files to import) |
 | `J` `G` `P` | J1939 columns, group by PGN, apply annotations to the whole PGN |
 | `R` `F` `p` `y` (Compare) | set reference, cycle preset, jump to Playback, copy CSV |
 | `q` | quit (asks when there are unsaved changes) |
@@ -124,6 +126,13 @@ timeline.
 `compare-by id|pgn`, `names <file.csv>`, `apply-names [all]`, `j1939-nodes`,
 `claims`, `tp on|off`, `errors`, `set <option> <value>`, `undo`, `redo`,
 `help`. Captures are named by their number or label.
+
+`:open` and the open dialog take several files separated by spaces. Files
+ending in `.dbc` are imported into the project, everything else is opened as a
+capture; if a file is missing or a DBC does not parse, nothing is opened.
+Relative paths start at the directory cantilever was started in and `~/` is
+your home directory; the project stores them as clean paths relative to the
+project file.
 
 ### Filters (`/`)
 
@@ -241,9 +250,17 @@ be sanitised are listed. Guess-confidence items are left out unless enabled.
 Output is deterministic. The file is written as Windows-1252 when every
 character allows it (what most DBC tools assume) and as UTF-8 otherwise.
 
-`:import dbc file.dbc` merges an existing database; where it disagrees with
-the project, a merge view offers keep mine / take theirs / keep both signals.
-Export followed by import reproduces the annotations.
+An existing database is merged into the project by any of these:
+
+* `o` (the open dialog) or `:open vendor.dbc`, alone or together with logs;
+* `cantilever idle.log vendor.dbc` on the command line, or `--dbc FILE` for a
+  database whose name does not end in `.dbc`;
+* `:import dbc <file>`, which also takes any file name.
+
+Where the database disagrees with the project, a merge view offers keep mine /
+take theirs / keep both signals. Several files are merged one after the other,
+each as its own undo step, so a later file is compared with what the earlier
+ones brought in. Export followed by import reproduces the annotations.
 
 ## Configuration
 

@@ -20,20 +20,13 @@ use crate::popup::{
     Bits, ColourTarget, Confirm, ConfirmAction, FieldValue, Form, FormKind, Info, LineKind, Mark, Merge, PickItem,
     Picker, PickerKind, Popup, Prompt, PromptKind, TextEdit, TextTarget,
 };
-use crate::util::{complete_path, parse_bitrate, parse_offset};
+use crate::util::{absolute_clean, complete_path, expand_home, parse_bitrate, parse_offset};
 
 /// Whether a dialog stays open after a key press.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum After {
     Keep,
     Close,
-}
-
-fn expand_home(path: &str) -> PathBuf {
-    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-        _ => PathBuf::from(path),
-    }
 }
 
 impl App {
@@ -55,6 +48,8 @@ impl App {
             // Dialogs opened by the handler stay on top of this one.
             self.popups.insert(index.min(self.popups.len()), popup);
         }
+        // The dialog that just closed may be what queued imports waited for.
+        self.advance_imports();
         self.refresh_popups();
         true
     }
@@ -254,24 +249,8 @@ impl App {
                 Ok(())
             }
             PromptKind::OpenCapture => {
-                let files: Vec<&str> = text.split_whitespace().collect();
-                if files.is_empty() {
-                    return Err("enter one or more file names".into());
-                }
-                for f in &files {
-                    let path = expand_home(f);
-                    // Reason first: long paths get cut off in the dialog.
-                    if path.is_dir() {
-                        return Err(format!("is a directory: {f}"));
-                    }
-                    if !path.exists() {
-                        return Err(format!("no such file: {f}"));
-                    }
-                }
-                for f in files {
-                    self.add_capture_path(&expand_home(f), None);
-                }
-                Ok(())
+                let files: Vec<PathBuf> = text.split_whitespace().map(expand_home).collect();
+                self.open_files(&files)
             }
             PromptKind::OpenProject => self.open_project(&need_path()?).map_err(|e| e.to_string()),
             PromptKind::SaveProjectAs { then_quit } => {
@@ -294,7 +273,7 @@ impl App {
                     return Err(format!("no such file: {}", path.display()));
                 }
                 let slot = self.slot_by_uid(uid).ok_or("the capture is gone")?;
-                self.project.captures[slot].path = std::path::absolute(&path).unwrap_or(path);
+                self.project.captures[slot].path = absolute_clean(&path);
                 self.dirty = true;
                 self.reload_capture(slot);
                 Ok(())

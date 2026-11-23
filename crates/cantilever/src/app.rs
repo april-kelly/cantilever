@@ -5,7 +5,7 @@
 //! worker threads and arrive through a channel, as does every other piece of
 //! work that grows with the size of a capture.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -29,6 +29,7 @@ use crate::popup::Popup;
 use crate::rows::{TraceIndex, TraceStamp};
 use crate::theme::{ColourMode, Theme};
 use crate::ui::bits::BitSel;
+use crate::util::absolute_clean;
 
 /// The two main views.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -346,6 +347,8 @@ pub struct App {
     pub inspector: InspectorUi,
     /// Open dialogs, topmost last.
     pub popups: Vec<Popup>,
+    /// Parsed DBC files waiting to be merged, one after the other.
+    pub(crate) pending_imports: VecDeque<(PathBuf, cantilever_dbc::Imported)>,
     pub status: Option<Status>,
     pub names: Option<NameTable>,
     pub layout: Layout,
@@ -425,6 +428,7 @@ impl App {
             },
             inspector: InspectorUi { visible: true, cursor: 0, scroll: 0 },
             popups: Vec::new(),
+            pending_imports: VecDeque::new(),
             status: None,
             names: None,
             layout: Layout::default(),
@@ -604,8 +608,11 @@ impl App {
     }
 
     /// Add a capture file to the project and start parsing it in the background.
+    ///
+    /// A relative path is resolved against the working directory; what the
+    /// project keeps is absolute and free of `.` and `..`.
     pub fn add_capture_path(&mut self, path: &Path, iface: Option<String>) -> usize {
-        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let path = absolute_clean(path);
         let mut label = default_label(&path);
         if let Some(i) = &iface {
             label = format!("{label}:{i}");
