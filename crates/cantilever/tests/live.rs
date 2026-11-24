@@ -608,7 +608,7 @@ fn every_view_shows_the_capture_as_it_grows() {
     assert!(s.lines().nth(1).unwrap().contains("00:02.990  390 frames"), "{s}");
     assert!(row(&s, "100").contains("   300   100"), "{s}");
     // The message diff of a row keeps up too.
-    h.app.compare.cursor = Some(cantilever_core::compare::RowKey::Message(COUNTER));
+    h.app.select_key(COUNTER);
     h.keys("enter");
     assert!(h.screen().contains("300 frames · 100 Hz"), "{}", h.screen());
     traffic(&bench, "vcan0", 3000, 3500);

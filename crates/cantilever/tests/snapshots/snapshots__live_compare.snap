@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals           ● LIVE vcan0  project: bench*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC   ● LIVE vcan0  project: bench*
  ● vcan0        REF LIVE 00:02.990  480 frames  3 IDs  load ?  errors 0  only here: 0  vcan0.log
  in all: 3 · in some: 0 · showing 3/3 · All · sort: diff score · by ID   filter: (none)
 ┏ Compare ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓

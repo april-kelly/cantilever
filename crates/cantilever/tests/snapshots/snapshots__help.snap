@@ -2,9 +2,9 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC                                  project: untitled*
  C┏ Help ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓─┐
-┌ ┃  General  Capture  Playback  Annotate  Compare  Signals  Filter  Commands                                        ┃ │
+┌ ┃  General  Capture  Playback  Annotate  Compare  Signals  DTC  Filter  Commands                                   ┃ │
 │ ┃ / search all tabs                                                                                                ┃ │
 │ ┃                                                                                                                  ┃ │
 │ ┃ Transport                                                Monitor and Trace                                       ┃ │

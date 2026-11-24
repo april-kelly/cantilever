@@ -48,6 +48,8 @@ pub const COMMAND_GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("export compare <file.csv>", "write the comparison table as CSV"),
             ("export log <file>", "write the current capture as a candump log"),
             ("import dbc <file>", "merge a DBC file into the project"),
+            ("export dtc <file.csv>", "write the J1939 trouble codes: what is defined and what the captures report"),
+            ("import dtc <file.csv>", "merge a table of trouble codes and SPN names into the project"),
         ],
     ),
     (
@@ -129,6 +131,7 @@ impl App {
             View::Playback => Context::Playback,
             View::Compare => Context::Compare,
             View::Signals => Context::Signals,
+            View::Dtc => Context::Dtc,
         }
     }
 
@@ -162,21 +165,25 @@ impl App {
                 }
             }
             View::Signals => self.move_signal_cursor(delta),
+            View::Dtc => self.move_dtc_cursor(delta),
             View::Compare => {
                 let rows = self.compare_rows();
                 let Some(table) = &self.compare.table else { return };
                 if rows.is_empty() {
                     return;
                 }
-                let cur = self.compare.cursor.and_then(|k| rows.iter().position(|&i| table.rows[i].key == k));
+                let cur = self.compare_cursor(&rows);
                 let next = match cur {
                     Some(c) => (c as isize + delta).clamp(0, rows.len() as isize - 1) as usize,
                     None if delta < 0 => rows.len() - 1,
                     None => 0,
                 };
-                let row = &table.rows[rows[next]];
-                self.compare.cursor = Some(row.key);
-                self.sel_key = Some(row.first_key());
+                // A move that stays on its row keeps the ID of the row that is selected.
+                let key = match self.sel_key {
+                    Some(key) if cur == Some(next) => key,
+                    _ => table.rows[rows[next]].first_key(),
+                };
+                self.select_key(key);
             }
             View::Playback => {
                 let strip = self.focus_strip();
@@ -202,8 +209,8 @@ impl App {
     }
 
     fn cycle_focus(&mut self, forward: bool) {
-        // The Signals view is one pane.
-        if self.view == View::Signals {
+        // The Signals view is one pane, and so is the DTC view.
+        if matches!(self.view, View::Signals | View::Dtc) {
             return;
         }
         let panes = match self.view {
@@ -233,50 +240,55 @@ impl App {
     /// Perform a key-bound action.
     pub fn dispatch(&mut self, action: Action) {
         use Action::*;
-        // The Capture view is about captures: what is done to a message has
-        // no message on screen to be done to there.
-        if self.view == View::Capture && action.needs_message() {
-            let key = |action| self.keymap.hint(Context::Capture, action).unwrap_or_default();
+        // The Capture view is about captures and the DTC view about trouble
+        // codes: what is done to a message has no message on screen to be
+        // done to there.
+        if action.has_no_target_in(self.context()) {
+            let key = |action| self.keymap.hint(self.context(), action).unwrap_or_default();
             let (playback, compare, signals) = (key(ViewPlayback), key(ViewCompare), key(ViewSignals));
             self.info(format!(
                 "That works on messages: see Playback ({playback}), Compare ({compare}) or Signals ({signals})"
             ));
             return;
         }
+        // What is done to the selected message makes it the user's choice,
+        // also when they never moved the cursor to it: it stays selected.
+        if action.uses_selection() && matches!(self.view, View::Playback | View::Compare | View::Signals) {
+            self.auto_sel = None;
+        }
         match action {
             Quit => self.request_quit(),
             Help => self.open_help(),
             Save => self.save(),
             ViewCapture => self.enter_capture(),
-            ViewPlayback => {
-                self.view = View::Playback;
-                self.focus = Focus::Main(0);
-            }
-            ViewCompare => {
-                self.view = View::Compare;
-                self.focus = Focus::Main(0);
-                self.ensure_compare();
-                if self.compare.cursor.is_none() {
-                    self.move_rows(0);
-                }
-            }
+            ViewPlayback => self.enter_playback(),
+            ViewCompare => self.enter_compare(),
             ViewSignals => self.enter_signals(),
+            ViewDtc => self.enter_dtc(),
             FocusNext => self.cycle_focus(true),
             FocusPrev => self.cycle_focus(false),
             Open => self.open_capture_prompt(),
             Live => self.live_key(),
             Export => self.open_export_form(),
+            Filter if self.view == View::Dtc => self.open_dtc_find(),
             Filter => {
                 let current = self.filter.source().to_string();
                 self.popups.push(Popup::prompt("Filter", "", &current, PromptKind::Filter));
             }
             Command => self.popups.push(Popup::prompt(":", "", "", PromptKind::Command)),
             // The Signals view has no Inspector to show or hide.
-            ToggleInspector if self.view == View::Signals => {}
+            ToggleInspector if !matches!(self.view, View::Playback | View::Compare) => {}
+            ToggleInspector if self.inspector_shown() => {
+                self.inspector.visible = false;
+                if self.focus == Focus::Inspector {
+                    self.leave_inspector();
+                }
+            }
             ToggleInspector => {
-                self.inspector.visible = !self.inspector.visible;
-                if !self.inspector.visible && self.focus == Focus::Inspector {
-                    self.focus = Focus::Main(0);
+                // It is opened to be used: it has the keys from the start.
+                self.inspector.visible = true;
+                if self.sel_key.is_some() {
+                    self.focus_inspector();
                 }
             }
             CaptureSelector => self.open_captures(),
@@ -334,7 +346,9 @@ impl App {
             Bottom => self.move_rows(1_000_000),
             Activate => self.activate(),
             Tag => self.open_tag_picker(),
+            Rename if self.view == View::Dtc => self.open_spn_name(),
             Rename => self.open_rename(),
+            Describe if self.view == View::Dtc => self.open_dtc_describe(),
             Describe => self.open_describe(),
             SignalEditor => self.open_signal_action(),
             BitInspector => self.open_bits(),
@@ -358,7 +372,7 @@ impl App {
                     let by = if self.compare.by == CompareBy::Id { CompareBy::Pgn } else { CompareBy::Id };
                     self.set_compare_by(by);
                 }
-                View::Signals | View::Capture => {}
+                View::Signals | View::Capture | View::Dtc => {}
             },
             TogglePlay => {
                 if self.engine.source_count() == 0 {
@@ -388,6 +402,8 @@ impl App {
             StepFwd => {
                 self.engine.step_frame(true);
             }
+            StepKeyBack if self.view == View::Dtc => self.step_dtc_change(false),
+            StepKeyFwd if self.view == View::Dtc => self.step_dtc_change(true),
             StepKeyBack => self.step_key(false),
             StepKeyFwd => self.step_key(true),
             AddBookmark => {
@@ -432,11 +448,13 @@ impl App {
                     self.compare.reverse = false;
                     self.info(format!("Sorted by {}", self.compare.sort.name()));
                 }
+                View::Dtc => self.cycle_dtc_sort(),
                 View::Signals | View::Capture => {}
             },
             ReverseSort => match self.view {
                 View::Playback => self.playback.reverse = !self.playback.reverse,
                 View::Compare => self.compare.reverse = !self.compare.reverse,
+                View::Dtc => self.dtc_ui.reverse = !self.dtc_ui.reverse,
                 View::Signals | View::Capture => {}
             },
             ToggleStatic => {
@@ -480,8 +498,16 @@ impl App {
                 let label = self.presets()[self.compare.preset].label();
                 self.info(format!("Showing: {label}"));
             }
+            JumpToPlayback if self.view == View::Dtc => self.dtc_to_playback(),
             JumpToPlayback => self.jump_to_playback(),
+            CopyCsv if self.view == View::Dtc => self.copy_dtc_csv(),
             CopyCsv => self.copy_csv(),
+            DtcEdit => self.edit_dtc(),
+            DtcAdd => self.open_dtc_form(None),
+            DtcDelete => self.delete_dtc(),
+            DtcImport => self.ask_import_dtcs(),
+            DtcExport => self.ask_export_dtcs(),
+            DtcScope => self.toggle_dtc_scope(),
             ColumnLeft => self.compare.col = self.compare.col.saturating_sub(1),
             ColumnRight => {
                 self.compare.col = (self.compare.col + 1).min(self.compare.table_slots.len().saturating_sub(1));
@@ -529,8 +555,13 @@ impl App {
         } else if self.view == View::Signals && self.signals.zoom > 0 {
             self.signals.zoom = 0;
             self.info("Showing the whole capture");
-        } else if self.focus == Focus::Inspector || self.on_interfaces() {
+        } else if self.focus == Focus::Inspector {
+            self.leave_inspector();
+        } else if self.on_interfaces() {
             self.focus = Focus::Main(0);
+        } else if self.view == View::Dtc && !self.dtc_ui.query.is_empty() {
+            self.dtc_ui.query.clear();
+            self.info("Showing all trouble codes again");
         } else if !self.marked.is_empty() {
             self.marked.clear();
         } else if !self.playback.align_marks.is_empty() {
@@ -550,14 +581,86 @@ impl App {
             View::Playback => {
                 // The Inspector shows for as long as it has the focus, also when it is hidden otherwise.
                 if self.sel_key.is_some() {
-                    self.focus = Focus::Inspector;
-                    self.inspector.key = self.sel_key;
-                    self.inspector.cursor = self.inspector_home();
+                    self.focus_inspector();
                 }
             }
             View::Compare => self.open_detail(),
             View::Signals => self.open_signal_action(),
             View::Capture => self.activate_capture_view(),
+            View::Dtc => self.edit_dtc(),
+        }
+    }
+
+    // ------------------------------------------------------------- inspector
+
+    /// Whether the Inspector is on screen: pinned beside a view that has the
+    /// room for it, or shown for as long as it has the focus.
+    pub fn inspector_shown(&self) -> bool {
+        let beside = match self.view {
+            View::Playback => true,
+            View::Compare => self.compare.detail.is_none(),
+            View::Capture | View::Signals | View::Dtc => false,
+        };
+        let pinned = self.inspector.visible && crate::ui::inspector_fits(self, self.layout.screen.width);
+        beside && (pinned || self.focus == Focus::Inspector)
+    }
+
+    /// Give the Inspector the keys, with its cursor where it starts for the
+    /// selected message. It shows for as long as it has them, also where it
+    /// is not pinned. Returns whether there is a screen wide enough for it.
+    fn focus_inspector(&mut self) -> bool {
+        let width = self.layout.screen.width;
+        if width > 0 && !crate::ui::inspector_has_room(width) {
+            self.info("The Inspector needs a wider screen than this");
+            return false;
+        }
+        self.focus = Focus::Inspector;
+        self.inspector.key = self.sel_key;
+        self.inspector.cursor = self.inspector_home();
+        true
+    }
+
+    /// Give the keys back to the table the Inspector was opened from.
+    fn leave_inspector(&mut self) {
+        self.focus = Focus::Main(if self.view == View::Playback { self.focus_strip() } else { 0 });
+    }
+
+    // ----------------------------------------------------------------- views
+
+    /// Show the Playback view. The selected message is the one that was
+    /// selected: a message the user chose is shown on a capture that has it.
+    fn enter_playback(&mut self) {
+        self.view = View::Playback;
+        self.focus = Focus::Main(0);
+        let Some(key) = self.sel_key else { return };
+        if self.playback.mode != DisplayMode::Single || self.capture(self.current).is_none_or(|c| c.contains(key)) {
+            return;
+        }
+        if self.selection_is_automatic() {
+            // Nobody chose it: the cursor is on the first message of what is on display.
+            self.auto_sel = self.capture(self.current).and_then(|c| c.keys().first().copied());
+            self.sel_key = self.auto_sel;
+        } else if let Some(slot) = self.slot_with_key(key) {
+            self.current = slot;
+            self.current_pinned = true;
+            self.apply_mode();
+        }
+    }
+
+    /// Show the Compare view. Its cursor is on the row of the selected
+    /// message; before the user has chosen one, on its first row, where the
+    /// table has what differs most.
+    fn enter_compare(&mut self) {
+        self.view = View::Compare;
+        self.focus = Focus::Main(0);
+        self.ensure_compare();
+        if self.selection_is_automatic() {
+            let rows = self.compare_rows();
+            let first = self.compare.table.as_ref().zip(rows.first()).map(|(table, &i)| table.rows[i].first_key());
+            if first.is_some() {
+                self.auto_sel = first;
+                self.sel_key = first;
+            }
         }
     }
 
@@ -854,7 +957,6 @@ impl App {
     pub fn set_compare_by(&mut self, by: CompareBy) {
         self.compare.by = by;
         self.compare.dirty = true;
-        self.compare.cursor = None;
         self.compare.detail = None;
         self.info(match by {
             CompareBy::Id => "Comparing by full ID",
@@ -862,10 +964,18 @@ impl App {
         });
     }
 
+    /// Where the cursor of the Compare view is among `rows` (indices into
+    /// the table, as [`App::compare_rows`] gives them): on the row of the
+    /// selected message, when the table shows one.
+    pub fn compare_cursor(&self, rows: &[usize]) -> Option<usize> {
+        let (key, table) = (self.sel_key?, self.compare.table.as_ref()?);
+        rows.iter().position(|&i| table.rows[i].keys.contains(&key))
+    }
+
     fn compare_cursor_row(&mut self) -> Option<cantilever_core::compare::CompareRow> {
-        self.ensure_compare();
-        let key = self.compare.cursor?;
-        self.compare.table.as_ref()?.rows.iter().find(|r| r.key == key).cloned()
+        let rows = self.compare_rows();
+        let at = self.compare_cursor(&rows)?;
+        self.compare.table.as_ref().map(|table| table.rows[rows[at]].clone())
     }
 
     fn open_detail(&mut self) {
@@ -875,7 +985,8 @@ impl App {
             sel: BitSel::new(8, self.config.default_byte_order),
             details: Vec::new(),
             col_offset: 0,
-            member: 0,
+            // Of a row that stands for several IDs, the one that is selected.
+            member: row.keys.iter().position(|key| Some(*key) == self.sel_key).unwrap_or(0),
         };
         self.load_detail(&mut detail);
         self.compare.detail = Some(detail);
@@ -906,7 +1017,7 @@ impl App {
         if let Err(e) = self.set_filter(&expr) {
             self.error(e);
         }
-        self.sel_key = Some(key);
+        self.select_key(key);
         self.playback.on_group = None;
         if let Some(slot) = self.slot_with_key(key) {
             self.current = slot;
@@ -949,11 +1060,12 @@ impl App {
         self.sel_key
     }
 
-    /// What the Inspector's cursor moves through, in display order: the tags
-    /// and the description of the selected message, its signals and its notes.
+    /// What the Inspector's cursor moves through, in display order: the
+    /// name, the tags and the description of the selected message, its
+    /// signals and its notes.
     pub fn inspector_items(&self) -> Vec<InspectorItem> {
         let Some(key) = self.sel_key else { return Vec::new() };
-        let mut items = vec![InspectorItem::Tags, InspectorItem::Description];
+        let mut items = vec![InspectorItem::Name, InspectorItem::Tags, InspectorItem::Description];
         if let Some(m) = self.project.annotation(key) {
             items.extend((0..m.signals.len()).map(InspectorItem::Signal));
             items.extend(m.byte_notes.keys().map(|s| InspectorItem::Note(*s)));
@@ -963,7 +1075,7 @@ impl App {
 
     /// Where the Inspector's cursor starts for a message: on its first signal
     /// or note when it has any, which are what is gone to most, and on its
-    /// tags otherwise. The fields of the message itself are above that.
+    /// name otherwise. The fields of the message itself are above that.
     fn inspector_home(&self) -> usize {
         let items = self.inspector_items();
         items.iter().position(|i| matches!(i, InspectorItem::Signal(_) | InspectorItem::Note(_))).unwrap_or(0)
@@ -999,6 +1111,7 @@ impl App {
     fn edit_inspector_item(&mut self) {
         let Some(key) = self.sel_key else { return };
         match self.inspector_item() {
+            Some(InspectorItem::Name) => self.open_rename(),
             Some(InspectorItem::Tags) => self.open_tag_picker(),
             Some(InspectorItem::Signal(i)) => self.open_signal_form(key, Some(i), None),
             Some(InspectorItem::Note(span)) => self.open_note(key, span),
@@ -1007,14 +1120,21 @@ impl App {
     }
 
     /// Delete what is under the Inspector's cursor: a signal, a note, the
-    /// description of the message, or the tags it carries (the tags
-    /// themselves stay in the project).
+    /// name or the description of the message, or the tags it carries (the
+    /// tags themselves stay in the project).
     pub fn delete_inspector_item(&mut self) {
         let (Some(key), Some(item)) = (self.sel_key, self.inspector_item()) else { return };
         let id = key.id_hex();
         let ann = self.project.annotation(key);
         // What the undo step is called, and what is said about it.
         let (label, said) = match item {
+            InspectorItem::Name => {
+                if ann.is_none_or(|m| m.name.is_none()) {
+                    self.info("This message has no name");
+                    return;
+                }
+                ("remove name", Some(format!("Removed the name of 0x{id}")))
+            }
             InspectorItem::Tags => {
                 let tags: Vec<&str> = ann.into_iter().flat_map(|m| &m.tags).map(String::as_str).collect();
                 match tags.as_slice() {
@@ -1038,6 +1158,7 @@ impl App {
             InspectorItem::Signal(_) | InspectorItem::Note(_) => ("delete", None),
         };
         let edit = Edit::message(&self.project, key, |m| match item {
+            InspectorItem::Name => m.name = None,
             InspectorItem::Tags => m.tags.clear(),
             InspectorItem::Description => m.description = None,
             InspectorItem::Signal(i) if i < m.signals.len() => {
@@ -1170,7 +1291,7 @@ impl App {
                 self.open_text(title, &text, Some(sig.confidence), TextTarget::Signal { key, index });
             }
             Some(InspectorItem::Note(span)) => self.open_note(key, span),
-            Some(InspectorItem::Tags | InspectorItem::Description) | None => {
+            Some(InspectorItem::Name | InspectorItem::Tags | InspectorItem::Description) | None => {
                 let m = self.project.annotation(key);
                 let text = m.and_then(|m| m.description.clone()).unwrap_or_default();
                 let conf = m.map_or(Confidence::Unknown, |m| m.confidence);
@@ -1732,6 +1853,9 @@ impl App {
                     });
                 }
             }
+            ConfirmAction::MergeDtcs { file, table, skipped, replace } => {
+                self.merge_dtcs(&file, &table, &skipped, replace);
+            }
             ConfirmAction::DeleteNode(name) => {
                 let edit = Edit::diff(&self.project, |p| {
                     p.nodes.retain(|n| n.name != name);
@@ -2033,14 +2157,19 @@ impl App {
                     need(2, "export log <file>")?;
                     self.export_log(self.current, &expand_home(args[1]))?;
                 }
-                _ => return Err("usage: :export dbc [file] | compare <file.csv> | log <file>".into()),
-            },
-            "import" => {
-                if args.first().copied() != Some("dbc") || args.len() < 2 {
-                    return Err("usage: :import dbc <file>".into());
+                Some("dtc") => {
+                    need(2, "export dtc <file.csv>")?;
+                    self.export_dtcs(&expand_home(args[1]))?;
                 }
-                self.import_dbc(&expand_home(args[1]))?;
-            }
+                _ => {
+                    return Err("usage: :export dbc [file] | compare <file.csv> | log <file> | dtc <file.csv>".into());
+                }
+            },
+            "import" => match (args.first().copied(), args.get(1)) {
+                (Some("dbc"), Some(file)) => self.import_dbc(&expand_home(file))?,
+                (Some("dtc"), Some(file)) => self.import_dtcs(&expand_home(file))?,
+                _ => return Err("usage: :import dbc <file> | dtc <file.csv>".into()),
+            },
             "graph" => {
                 self.sel_key.ok_or("select a message first")?;
                 let kind = match args.first().copied() {
@@ -2383,6 +2512,8 @@ impl App {
 /// An entry of the Inspector's list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InspectorItem {
+    /// The name of the message.
+    Name,
     /// The tags of the message.
     Tags,
     /// The description of the message.

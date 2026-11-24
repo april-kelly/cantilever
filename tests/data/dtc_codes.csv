@@ -1,0 +1,6 @@
+spn,fmi,spn_name,name,description
+100,,Engine oil pressure,,
+100,1,,Oil pressure critically low,"Seen with the sender unplugged.
+The red lamp follows a few seconds later."
+110,,Engine coolant temperature,,
+520200,31,,Trailer brake warning,

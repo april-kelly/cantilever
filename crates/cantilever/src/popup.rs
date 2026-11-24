@@ -6,8 +6,9 @@
 use std::path::PathBuf;
 
 use cantilever_core::analysis::Suggestion;
+use cantilever_core::dtc::DtcTable;
 use cantilever_core::frame::MessageKey;
-use cantilever_core::project::{BitSpan, Colour, Confidence};
+use cantilever_core::project::{BitSpan, Colour, Confidence, DtcId};
 use cantilever_dbc::{Imported, MergePlan, Resolution};
 use cantilever_socketcan::{CanInterface, Secret, Step};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
@@ -61,6 +62,14 @@ pub enum ConfirmAction {
     StopLive,
     /// End the recording of one capture, by its slot uid.
     StopLiveOf(u64),
+    /// Merge a table of trouble codes that was read from `file` into the
+    /// project; where the two differ, `replace` takes the table's word.
+    MergeDtcs {
+        file: String,
+        table: DtcTable,
+        skipped: Vec<String>,
+        replace: bool,
+    },
 }
 
 pub struct Confirm {
@@ -103,6 +112,12 @@ pub enum PromptKind {
         row: SigRow,
         field: SignalField,
     },
+    /// What a J1939 SPN stands for, as trouble codes name it.
+    SpnName(u32),
+    ImportDtc,
+    ExportDtc,
+    /// Words to narrow the list of the DTC view down to.
+    DtcFind,
 }
 
 impl PromptKind {
@@ -118,6 +133,8 @@ impl PromptKind {
                 | PromptKind::Relocate(_)
                 | PromptKind::ExportCsv
                 | PromptKind::ExportLog(_)
+                | PromptKind::ImportDtc
+                | PromptKind::ExportDtc
         )
     }
 }
@@ -277,9 +294,14 @@ impl Picker {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TextTarget {
     Message(MessageKey),
-    Signal { key: MessageKey, index: usize },
+    Signal {
+        key: MessageKey,
+        index: usize,
+    },
     Tag(String),
     Node(String),
+    /// The description of a trouble code.
+    Dtc(DtcId),
 }
 
 pub struct TextEdit {
@@ -357,6 +379,10 @@ pub enum FormKind {
     Export,
     /// Choose and set up a CAN interface to capture from.
     Live(Box<LiveSetup>),
+    /// Edit what is known of the trouble code `id`, or add one when it is `None`.
+    Dtc {
+        id: Option<DtcId>,
+    },
 }
 
 /// A dialog with several labelled fields.

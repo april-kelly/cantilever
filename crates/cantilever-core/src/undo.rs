@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 
 use crate::frame::MessageKey;
-use crate::project::{Bookmark, MessageAnnotation, NodeDef, Project, SavedFilter, TagDef};
+use crate::project::{Bookmark, DtcDef, DtcId, MessageAnnotation, NodeDef, Project, SavedFilter, TagDef};
 
 /// Default number of undo levels kept.
 pub const DEFAULT_UNDO_LEVELS: usize = 1000;
@@ -28,6 +28,10 @@ pub enum Edit {
     Bookmarks { before: Vec<Bookmark>, after: Vec<Bookmark> },
     /// Replace the saved filters (they change when a tag is renamed).
     Filters { before: Vec<SavedFilter>, after: Vec<SavedFilter> },
+    /// Name (or with `None`, no longer name) a J1939 SPN.
+    SpnName { spn: u32, before: Option<String>, after: Option<String> },
+    /// Replace (or create / remove) what is known about one trouble code.
+    Dtc { id: DtcId, before: Option<DtcDef>, after: Option<DtcDef> },
     /// Several edits applied as one step.
     Group(Vec<Edit>),
 }
@@ -49,6 +53,8 @@ impl Edit {
         let mut work = project.clone();
         change(&mut work);
         work.messages.retain(|_, m| !m.is_empty());
+        work.spn_names.retain(|_, name| !name.trim().is_empty());
+        work.dtcs.retain(|_, def| !def.is_empty());
         let mut edits = Vec::new();
         if work.tags != project.tags {
             edits.push(Edit::Tags { before: project.tags.clone(), after: work.tags.clone() });
@@ -61,6 +67,21 @@ impl Edit {
         }
         if work.saved_filters != project.saved_filters {
             edits.push(Edit::Filters { before: project.saved_filters.clone(), after: work.saved_filters.clone() });
+        }
+        let spns: std::collections::BTreeSet<u32> =
+            project.spn_names.keys().chain(work.spn_names.keys()).copied().collect();
+        for spn in spns {
+            let (before, after) = (project.spn_names.get(&spn), work.spn_names.get(&spn));
+            if before != after {
+                edits.push(Edit::SpnName { spn, before: before.cloned(), after: after.cloned() });
+            }
+        }
+        let codes: std::collections::BTreeSet<DtcId> = project.dtcs.keys().chain(work.dtcs.keys()).copied().collect();
+        for id in codes {
+            let (before, after) = (project.dtcs.get(&id), work.dtcs.get(&id));
+            if before != after {
+                edits.push(Edit::Dtc { id, before: before.cloned(), after: after.cloned() });
+            }
         }
         let keys: std::collections::BTreeSet<MessageKey> =
             project.messages.keys().chain(work.messages.keys()).copied().collect();
@@ -93,6 +114,22 @@ impl Edit {
             Edit::Nodes { before, after } => project.nodes = if forward { after } else { before }.clone(),
             Edit::Bookmarks { before, after } => project.bookmarks = if forward { after } else { before }.clone(),
             Edit::Filters { before, after } => project.saved_filters = if forward { after } else { before }.clone(),
+            Edit::SpnName { spn, before, after } => match if forward { after } else { before } {
+                Some(name) => {
+                    project.spn_names.insert(*spn, name.clone());
+                }
+                None => {
+                    project.spn_names.remove(spn);
+                }
+            },
+            Edit::Dtc { id, before, after } => match if forward { after } else { before } {
+                Some(def) => {
+                    project.dtcs.insert(*id, def.clone());
+                }
+                None => {
+                    project.dtcs.remove(id);
+                }
+            },
             Edit::Group(edits) => {
                 if forward {
                     edits.iter().for_each(|e| e.apply(project, true));
@@ -268,6 +305,42 @@ mod tests {
         p.saved_filters.clear();
         h.undo(&mut p);
         assert!(p.tags.is_empty() && p.messages.is_empty());
+    }
+
+    #[test]
+    fn trouble_codes_are_edited_one_by_one() {
+        use crate::project::DtcId;
+        let mut p = Project::new();
+        let mut h = History::default();
+        let low = DtcId::new(100, 1);
+        let e = Edit::diff(&p, |w| {
+            w.set_spn_name(100, "Engine oil pressure");
+            w.edit_dtc(low, |d| d.name = Some("Low oil".into()));
+        })
+        .unwrap();
+        assert!(matches!(&e, Edit::Group(g) if g.len() == 2));
+        assert!(e.keys().is_empty(), "no message is touched");
+        h.commit(&mut p, "define", e);
+        // An edit holds what changed, not the tables: another code is another entry.
+        let e = Edit::diff(&p, |w| w.edit_dtc(DtcId::new(110, 0), |d| d.description = Some("hot".into()))).unwrap();
+        assert!(matches!(&e, Edit::Dtc { id, before: None, after: Some(_) } if *id == DtcId::new(110, 0)));
+        h.commit(&mut p, "describe", e);
+        let e = Edit::diff(&p, |w| w.set_spn_name(100, "")).unwrap();
+        assert!(matches!(&e, Edit::SpnName { spn: 100, before: Some(_), after: None }));
+        h.commit(&mut p, "forget", e);
+        assert_eq!((p.spn_names.len(), p.dtcs.len()), (0, 2));
+        // A definition emptied by an edit is gone, and so is no change.
+        assert!(Edit::diff(&p, |w| w.edit_dtc(low, |d| d.name = Some("Low oil".into()))).is_none());
+        let e = Edit::diff(&p, |w| w.dtcs.get_mut(&low).unwrap().name = None).unwrap();
+        assert!(matches!(&e, Edit::Dtc { after: None, .. }));
+
+        assert_eq!(h.undo(&mut p).as_deref(), Some("forget"));
+        assert_eq!(p.spn_name(100), Some("Engine oil pressure"));
+        h.undo(&mut p);
+        h.undo(&mut p);
+        assert_eq!(p, Project::new());
+        h.redo(&mut p);
+        assert_eq!(p.dtc(low).unwrap().name.as_deref(), Some("Low oil"));
     }
 
     #[test]

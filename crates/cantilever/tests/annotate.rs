@@ -15,7 +15,8 @@ fn brake_capture() -> Harness {
     let mut h = Harness::with(120, 40, &["brake.log", "idle.log"]);
     h.app.sel_key = Some(BRAKE);
     // The Inspector is where annotations are read back; it is hidden until asked for.
-    h.keys("i");
+    // It opens with the keys: Esc gives them back to the table and leaves it pinned.
+    h.keys("i esc");
     h
 }
 
@@ -370,15 +371,19 @@ fn inspector(h: &mut Harness) -> Vec<String> {
 }
 
 #[test]
-fn inspector_shows_and_edits_tags_and_description() {
+fn inspector_shows_and_edits_name_tags_and_description() {
     let mut h = brake_capture();
-    // Both fields are there before they say anything, where they can be gone to.
+    // The three fields are there before they say anything, where they can be gone to.
     let rows = inspector(&mut h);
-    assert_eq!(&rows[..3], [" 0x1A0 (unnamed)", "   tags: (none)", "   description: (none)"], "{rows:#?}");
-    // Enter goes to the Inspector: with nothing to edit below them, the cursor starts on the tags.
+    assert_eq!(&rows[..3], ["   0x1A0 (unnamed)", "   tags: (none)", "   description: (none)"], "{rows:#?}");
+    // Enter goes to the Inspector: with nothing to edit below them, the cursor starts on the first, the name.
     h.keys("enter");
     assert_eq!(h.app.focus, Focus::Inspector);
-    assert_eq!(inspector(&mut h)[1], " ▸ tags: (none)");
+    assert_eq!(inspector(&mut h)[0], " ▸ 0x1A0 (unnamed)");
+    assert!(h.screen().lines().last().unwrap().contains("Enter name the message"), "{}", h.screen());
+    // The tags are the next field.
+    h.keys("down");
+    assert_eq!(inspector(&mut h)[..2], ["   0x1A0 (unnamed)", " ▸ tags: (none)"]);
     assert!(h.screen().lines().last().unwrap().contains("Enter choose tags"), "{}", h.screen());
     // Enter on them chooses tags, for the message the Inspector shows.
     h.keys("enter");
@@ -408,13 +413,39 @@ fn inspector_shows_and_edits_tags_and_description() {
     // Enter again edits what is there.
     h.keys("enter").text(" Really.").keys("ctrl-s");
     assert!(h.app.project.annotation(BRAKE).unwrap().description.as_deref().unwrap().ends_with("unknown. Really."));
-    // d and t do the same from either field, and n names the message.
+    // d and t do the same from either field.
     h.keys("up d");
     assert!(h.screen().contains("Describe 0x1A0"), "{}", h.screen());
     h.keys("esc down t");
     assert!(h.screen().contains("Tag 0x1A0"), "{}", h.screen());
-    h.keys("esc n").text("BrakeStatus").keys("enter");
-    assert_eq!(inspector(&mut h)[0], " 0x1A0 BrakeStatus");
+    h.keys("esc");
+
+    // The name is the first field: Enter on it names the message.
+    h.keys("up up enter");
+    assert!(h.screen().contains("Name 0x1A0"), "{}", h.screen());
+    // What is no identifier is refused where it is typed, with one that is to take or to change.
+    h.text("Brake Status").keys("enter");
+    assert!(h.screen().contains("`Brake Status` is not a valid DBC identifier"), "{}", h.screen());
+    h.keys("enter");
+    assert_eq!(h.app.project.name(BRAKE), Some("Brake_Status"));
+    assert_eq!(inspector(&mut h)[0], " ▸ 0x1A0 Brake_Status");
+    assert_eq!(h.app.focus, Focus::Inspector, "the dialog gives the focus back");
+    // Enter again changes the name that is there; n does the same from any field.
+    h.keys("enter ctrl-u").text("Brake").keys("enter");
+    assert_eq!(inspector(&mut h)[0], " ▸ 0x1A0 Brake");
+    h.keys("down n").text("Status").keys("enter");
+    assert_eq!(inspector(&mut h)[..2], ["   0x1A0 BrakeStatus", " ▸ tags: brake pedal"]);
+    // x on the name takes it away, as one step to undo.
+    h.keys("up x");
+    assert_eq!(h.app.project.name(BRAKE), None);
+    assert_eq!(h.status(), "Removed the name of 0x1A0 (u undoes)");
+    assert_eq!(inspector(&mut h)[0], " ▸ 0x1A0 (unnamed)");
+    h.keys("x");
+    assert_eq!(h.status(), "This message has no name");
+    h.keys("u");
+    assert_eq!(h.status(), "Undid: remove name");
+    assert_eq!(inspector(&mut h)[0], " ▸ 0x1A0 BrakeStatus");
+    h.keys("down down");
 
     // x removes what the cursor is on: the description, or the tags from the message.
     h.keys("x");
@@ -449,14 +480,16 @@ fn inspector_shows_and_edits_tags_and_description() {
     assert!(h.screen().contains("Tag signal"), "{}", h.screen());
     h.keys("esc up");
     assert!(inspector(&mut h)[2].starts_with(" ▸ description: Changes"), "{:#?}", inspector(&mut h));
+    h.keys("up");
+    assert_eq!(inspector(&mut h)[1], " ▸ tags: (none)");
     h.keys("up up");
-    assert_eq!(inspector(&mut h)[1], " ▸ tags: (none)", "no further than the first field");
+    assert_eq!(inspector(&mut h)[0], " ▸ 0x1A0 BrakeStatus", "no further than the first field");
     // Another message has fields of its own: the cursor starts over.
     h.keys("esc up enter");
     assert_eq!(h.app.sel_key, Some(ENGINE));
-    assert_eq!(inspector(&mut h)[..2], [" 0x0C9 (unnamed)", " ▸ tags: (none)"]);
+    assert_eq!(inspector(&mut h)[..2], [" ▸ 0x0C9 (unnamed)", "   tags: (none)"]);
     // Marked rows are for tagging many messages at once; in the Inspector the tags are those of the one it shows.
-    h.keys("esc V V enter enter");
+    h.keys("esc V V enter down enter");
     assert!(h.screen().contains("Tag 0x2F0"), "{}", h.screen());
     h.keys("esc esc t");
     assert!(h.screen().contains("Tag 2 messages"), "{}", h.screen());

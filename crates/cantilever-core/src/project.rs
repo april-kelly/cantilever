@@ -989,6 +989,148 @@ pub fn sanitize_identifier(s: &str) -> String {
     out
 }
 
+/// Largest suspect parameter number a J1939 trouble code can carry (19 bits).
+pub const MAX_SPN: u32 = 0x7_FFFF;
+/// Largest failure mode identifier (5 bits).
+pub const MAX_FMI: u8 = 31;
+
+/// A J1939 trouble code as it is known whoever reports it: the suspect
+/// parameter number, which says what is in trouble, and the failure mode
+/// identifier, which says in what way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DtcId {
+    pub spn: u32,
+    pub fmi: u8,
+}
+
+impl DtcId {
+    pub fn new(spn: u32, fmi: u8) -> DtcId {
+        DtcId { spn, fmi }
+    }
+
+    /// Whether both numbers are ones a trouble code can carry.
+    pub fn is_valid(&self) -> bool {
+        (1..=MAX_SPN).contains(&self.spn) && self.fmi <= MAX_FMI
+    }
+}
+
+impl fmt::Display for DtcId {
+    /// `SPN 100 FMI 1`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SPN {} FMI {}", self.spn, self.fmi)
+    }
+}
+
+/// What the user knows about one trouble code. Any subset may be set.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct DtcDef {
+    /// The code in a line, e.g. `Oil pressure critically low`. Without one
+    /// the code goes by the name of its SPN and its failure mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Free text; may be partial.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+impl DtcDef {
+    /// True when nothing has been recorded (the entry can be dropped).
+    pub fn is_empty(&self) -> bool {
+        self.name.is_none() && self.description.is_none()
+    }
+}
+
+/// SPN names, written with string keys so they are valid TOML:
+/// `[spn]` followed by `100 = "Engine oil pressure"`.
+mod spn_names {
+    use std::collections::BTreeMap;
+
+    use serde::ser::SerializeMap;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::MAX_SPN;
+
+    pub fn serialize<S: Serializer>(map: &BTreeMap<u32, String>, s: S) -> Result<S::Ok, S::Error> {
+        let mut m = s.serialize_map(Some(map.len()))?;
+        for (spn, name) in map {
+            m.serialize_entry(&spn.to_string(), name)?;
+        }
+        m.end()
+    }
+
+    pub fn parse<E: serde::de::Error>(key: &str) -> Result<u32, E> {
+        key.trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|spn| (1..=MAX_SPN).contains(spn))
+            .ok_or_else(|| E::custom(format!("`{key}` is not an SPN (1 to {MAX_SPN})")))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<u32, String>, D::Error> {
+        let raw = BTreeMap::<String, String>::deserialize(d)?;
+        raw.into_iter().map(|(key, name)| parse(&key).map(|spn| (spn, name))).collect()
+    }
+}
+
+/// Trouble codes, written as one table per code under its SPN and FMI:
+/// `[dtc.100.1]`.
+mod dtc_table {
+    use std::collections::BTreeMap;
+
+    use serde::ser::SerializeMap;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{DtcDef, DtcId, MAX_FMI};
+
+    /// The codes of one SPN, by failure mode.
+    struct OfSpn<'a>(Vec<(u8, &'a DtcDef)>);
+
+    impl Serialize for OfSpn<'_> {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            let mut m = s.serialize_map(Some(self.0.len()))?;
+            for (fmi, def) in &self.0 {
+                m.serialize_entry(&fmi.to_string(), def)?;
+            }
+            m.end()
+        }
+    }
+
+    pub fn serialize<S: Serializer>(map: &BTreeMap<DtcId, DtcDef>, s: S) -> Result<S::Ok, S::Error> {
+        // The map is in order of SPN, so the codes of an SPN are neighbours.
+        let mut by_spn: Vec<(u32, OfSpn)> = Vec::new();
+        for (id, def) in map {
+            match by_spn.last_mut() {
+                Some((spn, codes)) if *spn == id.spn => codes.0.push((id.fmi, def)),
+                _ => by_spn.push((id.spn, OfSpn(vec![(id.fmi, def)]))),
+            }
+        }
+        let mut m = s.serialize_map(Some(by_spn.len()))?;
+        for (spn, codes) in &by_spn {
+            m.serialize_entry(&spn.to_string(), codes)?;
+        }
+        m.end()
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<DtcId, DtcDef>, D::Error> {
+        use serde::de::Error;
+        let raw = BTreeMap::<String, BTreeMap<String, DtcDef>>::deserialize(d)?;
+        let mut out = BTreeMap::new();
+        for (spn_key, codes) in raw {
+            let spn = super::spn_names::parse(&spn_key)?;
+            for (fmi_key, def) in codes {
+                let fmi = fmi_key
+                    .trim()
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|fmi| *fmi <= MAX_FMI)
+                    .ok_or_else(|| D::Error::custom(format!("`{fmi_key}` is not an FMI (0 to {MAX_FMI})")))?;
+                out.insert(DtcId { spn, fmi }, def);
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// The complete annotation project.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Project {
@@ -1012,6 +1154,12 @@ pub struct Project {
     pub bookmarks: Vec<Bookmark>,
     #[serde(default, rename = "filter", skip_serializing_if = "Vec::is_empty")]
     pub saved_filters: Vec<SavedFilter>,
+    /// What J1939 SPNs stand for, as far as trouble codes name them.
+    #[serde(default, rename = "spn", skip_serializing_if = "BTreeMap::is_empty", with = "spn_names")]
+    pub spn_names: BTreeMap<u32, String>,
+    /// What is known about particular J1939 trouble codes.
+    #[serde(default, rename = "dtc", skip_serializing_if = "BTreeMap::is_empty", with = "dtc_table")]
+    pub dtcs: BTreeMap<DtcId, DtcDef>,
     #[serde(default, rename = "message", skip_serializing_if = "BTreeMap::is_empty")]
     pub messages: BTreeMap<MessageKey, MessageAnnotation>,
 }
@@ -1033,6 +1181,8 @@ impl Default for Project {
             nodes: Vec::new(),
             bookmarks: Vec::new(),
             saved_filters: Vec::new(),
+            spn_names: BTreeMap::new(),
+            dtcs: BTreeMap::new(),
             messages: BTreeMap::new(),
         }
     }
@@ -1090,10 +1240,13 @@ impl Project {
         toml::to_string_pretty(self).map_err(|e| ProjectError::Serialize(e.to_string()))
     }
 
-    /// Drop empty annotations, make sure every used tag is defined, and
-    /// clear settings that mean nothing (see [`SignalAnnotation::tidy`]).
+    /// Drop empty annotations and definitions, make sure every used tag is
+    /// defined, and clear settings that mean nothing (see
+    /// [`SignalAnnotation::tidy`]).
     pub fn normalise(&mut self) {
         self.messages.retain(|_, m| !m.is_empty());
+        self.spn_names.retain(|_, name| !name.trim().is_empty());
+        self.dtcs.retain(|_, def| !def.is_empty());
         for s in self.messages.values_mut().flat_map(|m| &mut m.signals) {
             s.tidy();
         }
@@ -1235,6 +1388,34 @@ impl Project {
         }
         self.nodes.push(NodeDef { name: name.to_string(), ..Default::default() });
         true
+    }
+
+    /// What the project calls SPN `spn`.
+    pub fn spn_name(&self, spn: u32) -> Option<&str> {
+        self.spn_names.get(&spn).map(String::as_str)
+    }
+
+    /// What the project knows about one trouble code.
+    pub fn dtc(&self, id: DtcId) -> Option<&DtcDef> {
+        self.dtcs.get(&id)
+    }
+
+    /// Name SPN `spn`, or with an empty name forget what it was called.
+    pub fn set_spn_name(&mut self, spn: u32, name: &str) {
+        match name.trim() {
+            "" => self.spn_names.remove(&spn),
+            name => self.spn_names.insert(spn, name.to_string()),
+        };
+    }
+
+    /// Change what is known about a trouble code. A definition that says
+    /// nothing afterwards is dropped.
+    pub fn edit_dtc(&mut self, id: DtcId, change: impl FnOnce(&mut DtcDef)) {
+        let def = self.dtcs.entry(id).or_default();
+        change(def);
+        if def.is_empty() {
+            self.dtcs.remove(&id);
+        }
     }
 
     /// A capture label not yet used in the project, derived from `base`.
@@ -1521,6 +1702,52 @@ mod tests {
         let sig = &Project::from_toml_str(&single).unwrap().messages[&key].signals[1];
         assert_eq!((sig.float_format(), sig.exponent_bits), (Some(FloatFormat::SINGLE), None));
         assert!(Project::from_toml_str(&text.replace("exponent_bits = 4", "exponent_bits = -1")).is_err());
+    }
+
+    #[test]
+    fn trouble_codes_in_toml() {
+        let mut p = Project::new();
+        p.set_spn_name(100, "Engine oil pressure");
+        p.set_spn_name(520_200, " Left door switch ");
+        p.edit_dtc(DtcId::new(100, 1), |d| {
+            d.name = Some("Oil pressure critically low".into());
+            d.description = Some("Seen with the sender unplugged.\nRed lamp.".into());
+        });
+        p.edit_dtc(DtcId::new(100, 18), |d| d.name = Some("Oil pressure low".into()));
+        p.edit_dtc(DtcId::new(84, 2), |d| d.description = Some("?".into()));
+        assert_eq!(p.spn_name(520_200), Some("Left door switch"));
+        let text = p.to_toml_string().unwrap();
+        // SPNs and failure modes in the order of their numbers, not of their digits.
+        let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("missing `{needle}` in:\n{text}"));
+        assert!(at("[spn]") < at("100 = \"Engine oil pressure\""));
+        assert!(at("100 = \"Engine oil pressure\"") < at("520200 = \"Left door switch\""));
+        assert!(at("[dtc.84.2]") < at("[dtc.100.1]") && at("[dtc.100.1]") < at("[dtc.100.18]"));
+        assert!(text.contains("name = \"Oil pressure critically low\""), "{text}");
+        let back = Project::from_toml_str(&text).unwrap();
+        assert_eq!(back, p);
+        assert_eq!(back.to_toml_string().unwrap(), text);
+        assert_eq!(back.dtc(DtcId::new(100, 1)).unwrap().description.as_deref().map(|d| d.lines().count()), Some(2));
+
+        // What is taken back leaves no entry behind, and neither does one a file leaves empty.
+        p.set_spn_name(100, "");
+        p.edit_dtc(DtcId::new(84, 2), |d| d.description = None);
+        assert!(p.spn_name(100).is_none() && p.dtc(DtcId::new(84, 2)).is_none());
+        let loaded = Project::from_toml_str("[spn]\n7 = \" \"\n[dtc.7.3]\n[dtc.8.4]\nname = \"x\"\n").unwrap();
+        assert_eq!((loaded.spn_names.len(), loaded.dtcs.len()), (0, 1));
+        let empty = Project::new().to_toml_string().unwrap();
+        assert!(!empty.contains("dtc") && !empty.contains("spn"), "{empty}");
+        // Numbers a trouble code cannot carry are refused, by name.
+        for (bad, needle) in [
+            ("[spn]\n0 = \"x\"", "`0` is not an SPN"),
+            ("[spn]\n600000 = \"x\"", "`600000` is not an SPN"),
+            ("[spn]\nabc = \"x\"", "`abc` is not an SPN"),
+            ("[dtc.100.32]\nname = \"x\"", "`32` is not an FMI"),
+            ("[dtc.x.1]\nname = \"x\"", "`x` is not an SPN"),
+        ] {
+            let err = Project::from_toml_str(bad).unwrap_err();
+            assert!(err.contains(needle), "{bad}: {err}");
+        }
+        assert!(DtcId::new(100, 31).is_valid() && !DtcId::new(0, 1).is_valid() && !DtcId::new(1, 32).is_valid());
     }
 
     #[test]

@@ -209,7 +209,7 @@ fn draw_table(frame: &mut Frame, app: &mut App, area: Rect) {
     let score_x = groups_x + group_w * visible as u16;
 
     // Cursor row and scrolling.
-    let cursor = app.compare.cursor.and_then(|k| rows.iter().position(|&i| table.rows[i].key == k));
+    let cursor = app.compare_cursor(&rows);
     let height = body.height as usize;
     let mut scroll = app.compare.scroll.min(rows.len().saturating_sub(height));
     if let Some(c) = cursor {

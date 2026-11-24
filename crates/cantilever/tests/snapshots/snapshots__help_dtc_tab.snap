@@ -1,0 +1,38 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC                           project: untitled*  J1939
+ C┏ Help ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓U
+┌ ┃  General  Capture  Playback  Annotate  Compare  Signals  DTC  Filter  Commands                                   ┃─┐
+│ ┃ / search all tabs                                                                                                ┃t│
+│ ┃                                                                                                                  ┃0│
+│ ┃ The list of trouble codes                                In the capture                                          ┃0│
+│ ┃ 4            The DTC view: the J1939 trouble codes the   >            Go to where the code next appears in a     ┃0│
+│ ┃              captures report, and those defined                       list of its ECU, or is gone from one       ┃0│
+│ ┃ s            Sort by ECU, by SPN, by state, or by when   <            Go to the change before                    ┃ │
+│ ┃              the codes were first reported               p            Show the diagnostic message that lists     ┃ │
+│ ┃ r            Reverse the sort order                                   the code in Playback                       ┃ │
+│ ┃ v            Show or hide the codes that are defined     Space        Play or pause                              ┃ │
+│ ┃              but not reported                            Backspace    Stop and rewind                            ┃ │
+│ ┃ /            Find codes by words and numbers: an SPN,    ←            Seek 1 s back                              ┃ │
+│ ┃              a name, an ECU, a state                     →            Seek 1 s forward                           ┃ │
+│ ┃ Esc          Show all codes again                        Shift-←      Seek 10 s back                             ┃ │
+│ ┃ Home         Jump to the first row                       Shift-→      Seek 10 s forward                          ┃ │
+│ ┃ End          Jump to the last row                        }            Read the codes of the next capture         ┃ │
+└─┃                                                          {            Read those of the capture before           ┃─┘
+┌ ┃ What a code means                                        c            Single, Stacked or Merged: one capture,    ┃─┐
+│ ┃ n            Name the SPN: what it stands for,                        or all that take part                      ┃ │
+│ ┃              whatever the failure mode                                                                           ┃ │
+│ ┃ Enter        Edit the code: its own name, its            The states, at the playhead                             ┃ │
+│ ┃              description, the name of its SPN            ● active     The ECU lists the code as active (DM1,     ┃ │
+│ ┃ e            The same                                                 DM12)                                      ┃ │
+│ ┃ d            Describe the code, in as many lines as it   ◐ pending    It lists it as pending (DM6, DM27):        ┃ │
+│ ┃              takes                                                    detected, not confirmed                    ┃ │
+│ ┃ a            Add a trouble code, or the name of an       ■ permanent  It lists it as permanent (DM28)            ┃ │
+│ ┃              SPN, by hand                                ○ inactive   It listed it before, or lists it as        ┃ │
+└─┃ x Del        Delete what is defined for the trouble                   previously active (DM2, DM23)              ┃─┘
+┌ ┃              code                                        · not yet    The capture has it reported, later than    ┃─┐
+│ ┃ ← → tabs · ↑↓ PgUp PgDn scroll · / search · Esc close                                                 1–26 of 38 ┃ │
+└─┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛─┘
+ Enter edit  n name the SPN  d describe  a add  Del delete  > next change  I import  w export  / find  Space play

@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                             project: untitled*  J1939
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC                                     project: untitled*  J1939
  Capture: ● j1939   filter: (none)                                                                              sort: ID · by PGN
 ┏ Messages (live state) · 11/11 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃  ID       PGN   SA DA P Name                       Tags                       Count     Hz DLC Data                            ┃

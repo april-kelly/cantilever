@@ -5,6 +5,7 @@ pub mod analysis;
 pub mod cache;
 pub mod capture;
 pub mod compare;
+pub mod dtc;
 pub mod filter;
 pub mod frame;
 pub mod j1939;

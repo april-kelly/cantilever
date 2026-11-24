@@ -334,19 +334,149 @@ fn cursor_navigation_and_focus() {
     // Tab has only the table to go to...
     h.keys("tab");
     assert_eq!(h.app.focus, Focus::Main(0));
-    // ...until i keeps the Inspector open: then Tab cycles the panes.
+    // ...until i opens the Inspector to stay. It is opened to be used, so it has the keys at once.
     h.keys("i");
     assert!(h.app.inspector.visible && h.screen().contains("Inspector"));
+    assert_eq!(h.app.focus, Focus::Inspector);
+    assert!(h.screen().lines().last().unwrap().contains("Enter name the message"), "{}", h.screen());
+    // Tab cycles the panes, and Esc goes back to the table: either way it stays open.
+    h.keys("tab");
+    assert_eq!(h.app.focus, Focus::Main(0));
+    assert!(h.screen().contains("Inspector"), "open stays open");
     h.keys("tab");
     assert_eq!(h.app.focus, Focus::Inspector);
-    h.keys("tab");
+    h.keys("esc");
     assert_eq!(h.app.focus, Focus::Main(0));
     h.keys("enter esc");
     assert!(h.screen().contains("Inspector"), "open stays open");
+    // i closes it again: from the table...
     h.keys("i tab");
     assert!(!h.app.inspector.visible);
     assert_eq!(h.app.focus, Focus::Main(0));
     assert!(!h.screen().contains("Inspector"));
+    // ...and from the Inspector itself, which gives the keys back.
+    h.keys("i i");
+    assert!(!h.app.inspector.visible && !h.screen().contains("Inspector"));
+    assert_eq!(h.app.focus, Focus::Main(0));
+    // Where the screen has no room to keep it beside the table it is there while it has
+    // the keys, and one press of i brings it back each time.
+    let mut narrow = Harness::with(90, 30, &["idle.log"]);
+    for _ in 0..2 {
+        narrow.keys("i");
+        assert_eq!(narrow.app.focus, Focus::Inspector);
+        assert!(narrow.screen().contains("Inspector"));
+        narrow.keys("esc");
+        assert!(!narrow.screen().contains("Inspector"), "{}", narrow.screen());
+    }
+    narrow.keys("i i");
+    assert!(!narrow.screen().contains("Inspector") && narrow.app.focus == Focus::Main(0));
+}
+
+/// The message under the cursor of the Monitor, as the first strip has it.
+fn monitor_cursor(h: &mut Harness) -> Option<MessageKey> {
+    let slots = h.app.strips()[0].clone();
+    let rows = h.app.monitor_rows(&slots);
+    h.app.monitor_cursor(&rows).map(|at| rows[at].key)
+}
+
+/// The message under the cursor of the Compare table: one of the IDs of its row.
+fn compare_cursor(h: &mut Harness) -> Option<Vec<MessageKey>> {
+    let rows = h.app.compare_rows();
+    let at = h.app.compare_cursor(&rows)?;
+    Some(h.app.compare.table.as_ref().unwrap().rows[rows[at]].keys.clone())
+}
+
+#[test]
+fn the_selected_message_is_the_same_in_every_view() {
+    let mut h = two();
+    // Before a message is chosen each table has its cursor on its first row: the Monitor on the
+    // first ID, Compare on what differs most (0x2F0, which only the other capture has).
+    assert_eq!(monitor_cursor(&mut h), Some(ENGINE));
+    h.keys("2");
+    assert_eq!((h.app.sel_key, compare_cursor(&mut h)), (Some(LAMP), Some(vec![LAMP])));
+    h.keys("1");
+    assert_eq!((monitor_cursor(&mut h), h.app.label(h.app.current)), (Some(ENGINE), "idle"));
+    // Doing something to the message under the cursor is choosing it, also where the cursor
+    // was on it from the start: opened in Compare, it is the one Playback has selected.
+    let mut used = two();
+    used.keys("2 enter esc 1");
+    assert_eq!((monitor_cursor(&mut used), used.app.label(used.app.current)), (Some(LAMP), "brake"));
+    let mut named = two();
+    named.keys("2 n").text("BrakeLamp").keys("enter 1");
+    assert_eq!(monitor_cursor(&mut named), Some(LAMP));
+    assert!(named.screen().contains(" 2F0      BrakeLamp "), "{}", named.screen());
+    // And the first row of the Monitor, once inspected, is the row of Compare.
+    let mut inspected = two();
+    inspected.keys("i esc 2");
+    assert_eq!(compare_cursor(&mut inspected), Some(vec![ENGINE]));
+
+    // A message chosen in Playback is the one under the cursor of Compare...
+    h.keys("down");
+    assert_eq!(h.app.sel_key, Some(BRAKE));
+    h.keys("2");
+    assert_eq!((h.app.sel_key, compare_cursor(&mut h)), (Some(BRAKE), Some(vec![BRAKE])));
+    // ...where Enter opens its diff, not that of the first row,
+    h.keys("enter");
+    assert!(h.screen().contains("Message diff · 0x1A0"), "{}", h.screen());
+    // ...the one the Signals view plots,
+    h.keys("esc 3");
+    assert_eq!(h.app.sel_key, Some(BRAKE));
+    assert!(h.screen().contains("┌ 0x1A0 · 8 bytes"), "{}", h.screen());
+    // ...and still the one in Compare and in Playback after that, however often the views change.
+    h.keys("2");
+    assert_eq!(compare_cursor(&mut h), Some(vec![BRAKE]));
+    h.keys("0 4 1");
+    assert_eq!((h.app.sel_key, monitor_cursor(&mut h)), (Some(BRAKE), Some(BRAKE)));
+
+    // A message chosen in Compare is the one under the cursor of Playback, and the one Signals plots.
+    h.keys("2 down");
+    let chosen = h.app.sel_key.unwrap();
+    assert_ne!(chosen, BRAKE);
+    assert_eq!(compare_cursor(&mut h), Some(vec![chosen]));
+    h.keys("1");
+    assert_eq!((h.app.sel_key, monitor_cursor(&mut h)), (Some(chosen), Some(chosen)));
+    h.keys("3");
+    assert!(h.screen().contains(&format!("┌ 0x{} ", chosen.id_hex())), "{}", h.screen());
+    // What rearranges the Compare table leaves the cursor on its message.
+    h.keys("2 s s r F F F F F F");
+    assert_eq!(compare_cursor(&mut h), Some(vec![chosen]));
+    // Rows that stand for several IDs (by PGN) have the cursor when one of them is selected.
+    let ccvs = MessageKey::extended(0x18FE_F100);
+    h.app.select_key(ccvs);
+    h.keys("G");
+    assert_eq!(compare_cursor(&mut h).map(|keys| keys.contains(&ccvs)), Some(true));
+    h.keys("G 1");
+    assert_eq!(monitor_cursor(&mut h), Some(ccvs));
+
+    // A message only another capture has: Playback shows the capture that has it.
+    // (Six more presses bring the sort back to what differs most, which is that message.)
+    h.keys("2 s s s s s s home");
+    assert_eq!(h.app.sel_key, Some(LAMP));
+    h.keys("1");
+    assert_eq!((monitor_cursor(&mut h), h.app.label(h.app.current)), (Some(LAMP), "brake"));
+    assert!(h.screen().contains("Capture: ● brake"), "{}", h.screen());
+    // A preset or a filter that hides its row leaves it selected: there is no cursor until a row is chosen.
+    h.keys("2");
+    h.command("filter id:0x1A0");
+    assert_eq!((h.app.sel_key, compare_cursor(&mut h)), (Some(LAMP), None));
+    h.keys("down");
+    assert_eq!((h.app.sel_key, compare_cursor(&mut h)), (Some(BRAKE), Some(vec![BRAKE])));
+    h.command("filter");
+
+    // In the Trace the cursor is on a frame: the frames of the selected message are marked.
+    h.keys("1 g").text("1").keys("enter v");
+    let marked = |h: &mut Harness| -> Vec<String> {
+        h.screen().lines().filter(|l| l.starts_with("┃▸")).map(str::to_string).collect()
+    };
+    let rows = marked(&mut h);
+    assert!(!rows.is_empty() && rows.iter().all(|l| l.contains(" 1A0 ")), "{}", h.screen());
+    // Moving the cursor chooses the message of the frame it comes to.
+    h.keys("up");
+    let now = h.app.sel_key.unwrap();
+    assert!(marked(&mut h).iter().all(|l| l.contains(&format!(" {} ", now.id_hex()))), "{}", h.screen());
+    // Compare has that one under its cursor then.
+    h.keys("2");
+    assert_eq!(compare_cursor(&mut h).map(|keys| keys.contains(&now)), Some(true));
 }
 
 #[test]

@@ -1,0 +1,34 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC       project: untitled*  J1939
+ Capture: ● dtc   3 ECUs report · 4 codes · 2 active at 00:09.000 · 1 defined only        sort: ECU
+┏ Trouble codes · 5 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃  State       ECU    SPN FMI Name                                  Count Lamps     First      Last┃
+┃  ○ inactive  00     100   1 Oil pressure critically low               3       00:02.200 00:08.600┃
+┃  ● active    00     110   0 Engine coolant temperature: above nor     1 ··a·  00:04.300 00:09.200┃
+┃  ○ inactive  00     190   2 erratic, intermittent or incorrect        1       00:08.600 00:08.600┃
+┃  ● active    0B  520200  31 Trailer brake warning                    12 ···P  00:00.400 00:09.400┃
+┃  · defined   —       84   2 Speed sensor erratic                                                 ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ SPN 100 FMI 1 · ECU 00 ──────────────────────────────────────────────────────────────────────────┐
+│ Failure  FMI 1: below normal range (most severe)                                                 │
+│ SPN      Engine oil pressure                                                                     │
+│ Name     Oil pressure critically low                                                             │
+│ About    Seen with the sender unplugged.                                                         │
+│          The red lamp follows a few seconds later.                                               │
+│ ECU      00                                                                                      │
+│ Reports  DM2 previously active · at 00:08.600 · 1 message · count 3 · amber warni … · and 1 more │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Transport ───────────────────────────────────────────────────────────────────────────────────────┐
+│ ⏸ PAUSED  x1    00:09.000 / 00:09.920  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━●───── │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ Enter edit  n name the SPN  d describe  a add  Del delete  > next change  I import  w export

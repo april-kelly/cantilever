@@ -745,6 +745,11 @@ fn draw_trace(frame: &mut Frame, app: &mut App, area: Rect, strip: usize, slots:
             };
             put(buf, x, y, w, &text, theme.dim());
         }
+        // The frames of the selected message are marked: the cursor is on
+        // a row, and the message stays selected wherever the cursor is.
+        if app.sel_key.is_some_and(|selected| selected == key || selected == f.key) {
+            put(buf, inner.x, y, 1, "▸", theme.accent());
+        }
         put(buf, cols.id.0, y, cols.id.1, &id_text(key), theme.text().add_modifier(Modifier::BOLD));
         if let Some(x) = cols.j1939 {
             put(buf, x, y, 13, &j1939_text(key), theme.dim());

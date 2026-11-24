@@ -238,8 +238,22 @@ fn annotation_keys_work_in_compare() {
     h.keys("tab");
     assert_eq!(h.app.focus, Focus::Main(0));
     assert!(!h.screen().contains("Inspector"));
-    // Shown (i), it can be gone to, and shows the selection.
-    h.keys("i tab");
+    // Opened (i), it has the keys and shows the selection; Tab goes to the table and back.
+    h.keys("i");
+    assert_eq!(h.app.focus, Focus::Inspector);
+    assert!(h.screen().contains("0x2F0 BrakeLamp"));
+    // Beside two captures a screen of 120 columns has no room to keep it: it is there while it has the keys.
+    h.keys("tab");
+    assert_eq!(h.app.focus, Focus::Main(0));
+    assert!(!h.screen().contains("Inspector"));
+    h.keys("tab");
+    assert_eq!(h.app.focus, Focus::Inspector);
+    assert!(h.screen().contains("Inspector"));
+    // i closes it and gives the keys back; i again opens it with the keys.
+    h.keys("i");
+    assert_eq!(h.app.focus, Focus::Main(0));
+    assert!(!h.screen().contains("Inspector"));
+    h.keys("i");
     assert_eq!(h.app.focus, Focus::Inspector);
     assert!(h.screen().contains("0x2F0 BrakeLamp"));
 }

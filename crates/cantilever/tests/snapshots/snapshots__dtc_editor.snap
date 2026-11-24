@@ -1,0 +1,38 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC                           project: untitled*  J1939
+ Capture: ● dtc   3 ECUs report · 4 codes · 3 active at 00:05.500                                             sort: ECU
+┌ Trouble codes · 4 ───────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  State       ECU          SPN FMI Name                        Failure mode            Count Lamps     First      Last│
+│  ● active    00 ECU_00    100   1 Oil pressure critically low below normal range (mos     3 ·RA·  00:02.200 00:08.600│
+│  ● active    00 ECU_00    110   0 Engine coolant temperature  above normal range (mos     1 ·RA·  00:04.300 00:09.200│
+│  · not yet   00 ECU_00    190   2 ?                           erratic, intermittent o     1       00:08.600 00:08.600│
+│  ● active    0B ECU_0B 520200  31 Trailer brake warning       condition exists           12 ···P  00:00.400 00:09.400│
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                 ┏ Trouble code · SPN 100 FMI 1 · below normal range (most severe) ━━━━━━━━━━━━━━━━━┓                 │
+│                 ┃ SPN name          Engine oil pressure                                            ┃                 │
+│                 ┃ Code name         Oil pressure critically low                                    ┃                 │
+│                 ┃ Description       e sender unplugged. The red lamp follows a few seconds later.  ┃                 │
+│                 ┃ this code in a line; empty shows the SPN name and the failure mode               ┃                 │
+└─────────────────┃ ↑↓ fields · Enter save · Esc cancel                                              ┃─────────────────┘
+┌ SPN 100 FMI 1 · ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛─────────────────┐
+│ Failure  FMI 1: below normal range (most severe)                                                                     │
+│ SPN      Engine oil pressure                                                                                         │
+│ Name     Oil pressure critically low                                                                                 │
+│ About    Seen with the sender unplugged.                                                                             │
+│          The red lamp follows a few seconds later.                                                                   │
+│ ECU      00 ECU_00 · its lamps now: red stop on, amber warning on                                                    │
+│ Reports  DM1 active · 00:02.200 – 00:06.300 · 5 messages · count 3 · red stop on, amber warning on                   │
+│          DM2 previously active · at 00:08.600 · 1 message · count 3 · amber warning flashing fast                    │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Transport ───────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ⏸ PAUSED  x1    00:05.500 / 00:09.920  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━●────────────────────────────────── │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ Enter edit  n name the SPN  d describe  a add  Del delete  > next change  I import  w export  / find  Space play

@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use cantilever::popup::Popup;
 use cantilever_core::MessageKey;
-use common::Harness;
 use common::bench::Bench;
+use common::{Harness, data};
 use insta::assert_snapshot;
 
 const BRAKE: MessageKey = MessageKey::standard(0x1A0);
@@ -19,8 +19,9 @@ const BRAKE: MessageKey = MessageKey::standard(0x1A0);
 fn annotated(width: u16, height: u16) -> Harness {
     let mut h = Harness::with(width, height, &["brake.log", "idle.log"]);
     h.app.sel_key = Some(BRAKE);
-    // With the Inspector, which shows what is annotated here; it is hidden until asked for.
-    h.keys("i");
+    // With the Inspector, which shows what is annotated here; it is hidden until asked for,
+    // and opens with the keys: Esc gives them back to the table and leaves it open.
+    h.keys("i esc");
     h.keys("n").text("BrakeStatus").keys("enter t").text("brake").keys("enter");
     h.keys("d").text("Changes when the pedal is pressed. Byte 3 unknown.").keys("alt-3 ctrl-s");
     h.keys("N").text("ABS").keys("enter");
@@ -79,6 +80,9 @@ fn inspector_focused() {
     // The fields of the message itself are above its signals: here the description.
     h.keys("up up");
     assert_snapshot!("inspector_description", h.screen());
+    // The first of them is the name, which is where the cursor is when the Inspector is opened by i.
+    h.keys("esc i i up up up up");
+    assert_snapshot!("inspector_name", h.screen());
 }
 
 #[test]
@@ -86,7 +90,8 @@ fn compare_table_and_detail() {
     let mut h = annotated(130, 24);
     h.keys("2");
     assert_snapshot!("compare_table", h.screen());
-    h.keys("down down down enter down V");
+    // The message that is selected in Playback is the one under the cursor here: Enter opens its diff.
+    h.keys("enter down V");
     assert_snapshot!("compare_detail", h.screen());
 }
 
@@ -267,4 +272,34 @@ fn live_capture() {
     // And where captures are looked after: the recording among them, and the interface it is read from.
     h.keys("0 tab");
     assert_snapshot!("live_capture_view", h.screen());
+}
+
+#[test]
+fn dtc_view() {
+    // A truck whose engine lists two trouble codes at this moment, with what a table said they are.
+    let mut h = Harness::with(120, 34, &["dtc.log"]);
+    h.command("protocol j1939");
+    h.command(&format!("import dtc {}", data("dtc_codes.csv").display()));
+    h.command("j1939-nodes");
+    h.command("goto 5.5");
+    h.app.status = None;
+    h.keys("4");
+    assert_snapshot!("dtc_view", h.screen());
+    h.keys("enter");
+    assert_snapshot!("dtc_editor", h.screen());
+    h.keys("esc ?");
+    assert_snapshot!("help_dtc_tab", h.screen());
+    // The reference size, later in the capture: an inactive code, one that flashes its lamp, one that is
+    // only defined, and an SPN nobody has named.
+    let mut h = Harness::with(100, 30, &["dtc.log"]);
+    h.command("protocol j1939");
+    h.command(&format!("import dtc {}", data("dtc_codes.csv").display()));
+    h.keys("4 a").text("84").keys("down").text("2").keys("down down").text("Speed sensor erratic").keys("enter");
+    h.command("goto 9");
+    h.app.status = None;
+    h.keys("home");
+    assert_snapshot!("reference_dtc", h.screen());
+    let mut h = Harness::new(100, 20);
+    h.keys("4");
+    assert_snapshot!("dtc_view_empty", h.screen());
 }

@@ -557,14 +557,19 @@ fn loading_and_missing_captures_say_so() {
             assert!(s.lines().all(|l| l.chars().count() <= w as usize), "{w}x{hgt} after {keys}\n{s}");
         }
     }
-    // A screen of 80 columns still names the project beside the four tabs, also when it is unsaved.
+    // A screen of 80 columns still names the project beside the five tabs, also when it is unsaved;
+    // one of 90 has the room to say what the name is the name of.
     let mut h = Harness::with(80, 24, &["idle.log"]);
     h.keys("0");
-    assert!(h.screen().lines().next().unwrap().ends_with("project: untitled"), "{}", h.screen());
+    let tabs = h.screen().lines().next().unwrap().to_string();
+    assert!(tabs.ends_with(" untitled") && tabs.contains(" 4 DTC "), "{tabs}");
     h.command("label 1 base");
-    assert!(h.screen().lines().next().unwrap().ends_with("project: untitled*"), "{}", h.screen());
+    assert!(h.screen().lines().next().unwrap().ends_with(" untitled*"), "{}", h.screen());
     h.app.project_path = Some("/somewhere/a-project-with-quite-a-long-name.cantilever.toml".into());
     let tabs = h.screen().lines().next().unwrap().to_string();
-    assert!(tabs.ends_with(" a-project-with-q…*") && tabs.contains(" 3 Signals "), "{tabs}");
+    assert!(tabs.ends_with(" a-projec…*") && tabs.contains(" 4 DTC "), "{tabs}");
+    let mut h = Harness::with(90, 24, &["idle.log"]);
+    h.command("label 1 base");
+    assert!(h.screen().lines().next().unwrap().ends_with("project: untitled*"), "{}", h.screen());
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -407,6 +407,16 @@ impl App {
                 }
                 result
             }
+            PromptKind::SpnName(spn) => {
+                self.name_spn(spn, text);
+                Ok(())
+            }
+            PromptKind::ImportDtc => self.import_dtcs(&need_path()?),
+            PromptKind::ExportDtc => self.export_dtcs(&need_path()?),
+            PromptKind::DtcFind => {
+                self.set_dtc_query(text);
+                Ok(())
+            }
         }
     }
 
@@ -807,6 +817,9 @@ impl App {
                     node.description = value.clone();
                 }
             }),
+            TextTarget::Dtc(id) => {
+                Edit::diff(&self.project, |p| p.edit_dtc(*id, |def| def.description = value.clone()))
+            }
         };
         self.commit("describe", edit);
     }
@@ -909,6 +922,10 @@ impl App {
             }
             FormKind::Export => self.accept_export(f).map(close),
             FormKind::Live(_) => self.accept_live(f),
+            FormKind::Dtc { id } => {
+                let id = *id;
+                self.accept_dtc(f, id).map(close)
+            }
         };
         match result {
             Ok(true) => After::Close,

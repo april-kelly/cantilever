@@ -2,9 +2,9 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                                                        project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC                                                                project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                                                            sort: ID ┌ Inspector ─────────────────────────┐
-┏ Messages (live state) · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│ 0x1A0 BrakeStatus                  │
+┏ Messages (live state) · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│   0x1A0 BrakeStatus                │
 ┃  ID       Name         Count     Hz DLC Data                                                                 ┃│   tags: brake                      │
 ┃  0C9      ?              301    100   8 00001110 11011000 00000000 00000000 00000000 00000000 …              ┃│   description: Changes when the    │
 ┃  1A0      BrakeStatu     150   49.9   8 00000001 10110100 00000000 10010101 00000000 11111111 …              ┃│     pedal is pressed. Byte 3       │

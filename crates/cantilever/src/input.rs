@@ -65,7 +65,7 @@ fn detail_key(app: &mut App, key: KeyEvent) -> bool {
         KeyCode::Char('}') => detail.col_offset = (detail.col_offset + 1).min(detail.details.len().saturating_sub(1)),
         KeyCode::Tab => {
             detail.member = (detail.member + 1) % detail.keys.len();
-            app.sel_key = Some(detail.keys[detail.member]);
+            app.select_key(detail.keys[detail.member]);
             app.load_detail(&mut detail);
         }
         KeyCode::Char('d') => {
@@ -81,7 +81,7 @@ fn detail_key(app: &mut App, key: KeyEvent) -> bool {
             detail.sel.clear();
         }
         KeyCode::Char('B') => {
-            app.sel_key = Some(detail.keys[detail.member.min(detail.keys.len() - 1)]);
+            app.select_key(detail.keys[detail.member.min(detail.keys.len() - 1)]);
             app.open_bits();
         }
         KeyCode::Enter | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End => {}
@@ -103,6 +103,7 @@ fn detail_key(app: &mut App, key: KeyEvent) -> bool {
                         | Action::ViewCapture
                         | Action::ViewPlayback
                         | Action::ViewSignals
+                        | Action::ViewDtc
                         | Action::TogglePlay
                         | Action::Export
                 )
@@ -154,6 +155,7 @@ fn handle_mouse(app: &mut App, m: MouseEvent) {
                     View::Playback => Action::ViewPlayback,
                     View::Compare => Action::ViewCompare,
                     View::Signals => Action::ViewSignals,
+                    View::Dtc => Action::ViewDtc,
                 });
             } else if contains(app.layout.scrubber, x, y) && app.view != View::Compare {
                 seek_to_column(app, x);
@@ -164,7 +166,9 @@ fn handle_mouse(app: &mut App, m: MouseEvent) {
                 }
                 seek_in_plot(app, x, y);
             } else if contains(app.layout.inspector, x, y) {
+                // Going to the Inspector is going to the selected message: it is the user's choice now.
                 app.focus = Focus::Inspector;
+                app.auto_sel = None;
             } else if let Some(strip) = strip_at(app) {
                 click_row(app, strip, (y - app.layout.strips[strip].y) as usize);
             }
@@ -194,6 +198,12 @@ fn click_row(app: &mut App, strip: usize, line: usize) {
     match app.view {
         // Lanes are found through `layout.lanes`.
         View::Signals => {}
+        View::Dtc => {
+            let rows = app.dtc_rows();
+            if let Some(row) = rows.get(app.dtc_ui.scroll + line) {
+                app.dtc_ui.cursor = Some(row.key);
+            }
+        }
         View::Capture => {
             let ui = &mut app.capture_ui;
             if strip == crate::capture_view::PANE_INTERFACES {
@@ -213,9 +223,8 @@ fn click_row(app: &mut App, strip: usize, line: usize) {
             }
             let rows = app.compare_rows();
             let Some(table) = &app.compare.table else { return };
-            if let Some(row) = rows.get(app.compare.scroll + line).map(|&i| &table.rows[i]) {
-                app.compare.cursor = Some(row.key);
-                app.sel_key = Some(row.first_key());
+            if let Some(key) = rows.get(app.compare.scroll + line).map(|&i| table.rows[i].first_key()) {
+                app.select_key(key);
             }
         }
         View::Playback => {

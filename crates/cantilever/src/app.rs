@@ -15,6 +15,7 @@ use std::time::Duration;
 use cantilever_core::cache::{self, CACHE_DIR};
 use cantilever_core::capture::{CaptureId, LoadOptions, Progress, default_label, load_capture};
 use cantilever_core::compare::{CompareBy, CompareRow, CompareTable, Preset, RowKey, compare};
+use cantilever_core::dtc::DtcAnalysis;
 use cantilever_core::filter::{Filter, FilterContext};
 use cantilever_core::frame::MessageKey;
 use cantilever_core::j1939::{J1939Analysis, NameTable};
@@ -27,6 +28,7 @@ use ratatui::layout::Rect;
 
 use crate::capture_view::CaptureUi;
 use crate::config::Config;
+use crate::dtc_view::DtcUi;
 use crate::keymap::Keymap;
 use crate::live::{LiveJob, LiveSession};
 use crate::popup::{Confirm, ConfirmAction, LineKind, Popup};
@@ -58,6 +60,8 @@ pub enum View {
     Compare,
     /// The signals of the selected message, plotted.
     Signals,
+    /// The J1939 trouble codes the captures report, and what is known of them.
+    Dtc,
 }
 
 /// Which pane receives navigation keys.
@@ -167,6 +171,8 @@ pub struct Slot {
     /// Takes part in Stacked / Merged playback.
     pub selected: bool,
     pub j1939: Option<Arc<J1939Analysis>>,
+    /// The trouble codes its ECUs report, once they have been looked for.
+    pub dtc: Option<Arc<DtcAnalysis>>,
     pub trace: TraceIndex,
     /// The reader that is recording the capture, while it is being recorded.
     pub live: Option<LiveSession>,
@@ -249,13 +255,13 @@ pub struct DetailState {
     pub member: usize,
 }
 
-/// State of the Compare view.
+/// State of the Compare view. Its cursor is on the row of the selected
+/// message ([`App::sel_key`]), which is the same message in every view.
 pub struct CompareUi {
     pub table: Option<CompareTable>,
     /// Slots the table's capture columns correspond to.
     pub table_slots: Vec<usize>,
     pub dirty: bool,
-    pub cursor: Option<RowKey>,
     pub scroll: usize,
     /// Capture column under the cursor (index into `table_slots`).
     pub col: usize,
@@ -374,14 +380,18 @@ pub struct App {
     pub filter: Filter,
     /// Bumped whenever filter results may have changed.
     pub filter_gen: u64,
-    /// The message the Inspector and annotation actions refer to.
+    /// The selected message: the one under the cursor of Playback and of
+    /// Compare, the one the Signals view plots, and the one the Inspector
+    /// and annotation actions refer to. It is the same in all of them.
     pub sel_key: Option<MessageKey>,
-    /// The selection made on the user's behalf; it follows the capture on
-    /// display for as long as the user has not chosen another message.
+    /// The selection made on the user's behalf: the first row of a table,
+    /// for as long as the user has not chosen a message (see
+    /// [`App::select_key`]).
     pub(crate) auto_sel: Option<MessageKey>,
     /// Rows marked for bulk tagging.
     pub marked: BTreeSet<MessageKey>,
     pub capture_ui: CaptureUi,
+    pub dtc_ui: DtcUi,
     pub playback: PlaybackUi,
     pub compare: CompareUi,
     pub signals: SignalsUi,
@@ -449,6 +459,7 @@ impl App {
             auto_sel: None,
             marked: BTreeSet::new(),
             capture_ui: CaptureUi::default(),
+            dtc_ui: DtcUi::default(),
             playback: PlaybackUi {
                 mode: DisplayMode::Single,
                 trace: false,
@@ -470,7 +481,6 @@ impl App {
                 table: None,
                 table_slots: Vec::new(),
                 dirty: true,
-                cursor: None,
                 scroll: 0,
                 col: 0,
                 col_offset: 0,
@@ -562,7 +572,7 @@ impl App {
     pub(crate) fn new_slot(&mut self, state: SlotState) -> Slot {
         let uid = self.next_uid;
         self.next_uid += 1;
-        Slot { uid, state, selected: true, j1939: None, trace: TraceIndex::default(), live: None }
+        Slot { uid, state, selected: true, j1939: None, dtc: None, trace: TraceIndex::default(), live: None }
     }
 
     fn cache_dir(&self) -> Option<PathBuf> {
@@ -735,6 +745,7 @@ impl App {
         }
         if slot < self.slots.len() {
             self.slots[slot].j1939 = None;
+            self.slots[slot].dtc = None;
             self.slots[slot].trace = TraceIndex::default();
             self.spawn_load(slot);
             self.rebuild_engine();
@@ -915,6 +926,7 @@ impl App {
                         let Analysed { capture, j1939 } = captures.remove(0);
                         self.slots[slot].state = SlotState::Ready(Arc::new(capture));
                         self.slots[slot].j1939 = Some(Arc::new(j1939));
+                        self.slots[slot].dtc = None;
                         self.slots[slot].trace = TraceIndex::default();
                         slot..slot + 1
                     } else {
@@ -995,7 +1007,8 @@ impl App {
         }
         // Until the user selects a message, the selection is the first message
         // of the capture on display, whichever capture finished loading first.
-        if self.sel_key.is_none() || self.sel_key == self.auto_sel {
+        // (In Compare the cursor is on the row it was put on when the view was entered.)
+        if self.selection_is_automatic() && (self.view != View::Compare || self.sel_key.is_none()) {
             self.auto_sel = self.capture(self.current).and_then(|c| c.keys().first().copied());
             self.sel_key = self.auto_sel;
         }
@@ -1108,11 +1121,38 @@ impl App {
         self.slots[slot].j1939.clone()
     }
 
+    /// The trouble codes the ECUs of a capture report, looked for on first
+    /// use. Like the J1939 analysis they are read from, those of a capture
+    /// that is being recorded are continued with what has arrived since.
+    pub fn dtcs(&mut self, slot: usize) -> Option<Arc<DtcAnalysis>> {
+        let cap = self.capture(slot)?.clone();
+        let transport = self.j1939(slot)?;
+        match &mut self.slots[slot].dtc {
+            Some(found) if found.scanned() < cap.frames.len() => Arc::make_mut(found).extend(&cap, &transport),
+            Some(_) => {}
+            none => *none = Some(Arc::new(DtcAnalysis::analyze(&cap, &transport))),
+        }
+        self.slots[slot].dtc.clone()
+    }
+
     pub fn is_j1939(&self) -> bool {
         self.project.protocol == Protocol::J1939
     }
 
     // ------------------------------------------------------------- selection
+
+    /// Make `key` the selected message because the user chose it. It then
+    /// stays selected, in every view, until they choose another.
+    pub fn select_key(&mut self, key: MessageKey) {
+        self.sel_key = Some(key);
+        self.auto_sel = None;
+    }
+
+    /// Whether the selection is still the one made on the user's behalf (or
+    /// there is none), so that a table may put it on its first row.
+    pub fn selection_is_automatic(&self) -> bool {
+        self.sel_key.is_none() || self.sel_key == self.auto_sel
+    }
 
     /// Keys an annotation action applies to: the marked rows, or the selected one.
     pub fn target_keys(&self) -> Vec<MessageKey> {

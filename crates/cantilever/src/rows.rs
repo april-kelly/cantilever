@@ -563,7 +563,7 @@ impl App {
 
     /// Put the cursor on a Monitor row.
     pub fn select_monitor_row(&mut self, row: &MonRow) {
-        self.sel_key = Some(row.key);
+        self.select_key(row.key);
         if self.current != row.slot {
             self.current = row.slot;
             self.current_pinned = true;
@@ -829,7 +829,7 @@ impl App {
         self.current = row.slot;
         self.playback.on_group = None;
         if frame.kind != FrameKind::Error {
-            self.sel_key = Some(frame.key);
+            self.select_key(frame.key);
         }
     }
 }

@@ -280,6 +280,7 @@ fn view_name(context: Context) -> &'static str {
         Context::Playback => "Playback",
         Context::Compare => "Compare",
         Context::Signals => "the Signals view",
+        Context::Dtc => "the DTC view",
         Context::Global => "this view",
     }
 }
@@ -322,8 +323,8 @@ fn bound(
     if context == Context::Global {
         let here = scope.unwrap_or(origin);
         let working: Vec<Chord> = chords.iter().copied().filter(|k| keymap.lookup(here, *k) == Some(action)).collect();
-        // The Capture view has no message for what is done to a message.
-        let no_message = here == Context::Capture && action.needs_message();
+        // The Capture view and the DTC view have no message for what is done to a message.
+        let no_message = action.has_no_target_in(here);
         match (scope, working.is_empty() || no_message) {
             (Some(_), true) => chords.clear(),
             (None, true) => {
@@ -420,6 +421,7 @@ pub fn tab_of(context: Context) -> &'static str {
         Context::Playback => PLAYBACK,
         Context::Compare => COMPARE,
         Context::Signals => SIGNALS,
+        Context::Dtc => DTC,
     }
 }
 
@@ -429,6 +431,7 @@ pub const PLAYBACK: &str = "Playback";
 pub const ANNOTATE: &str = "Annotate";
 pub const COMPARE: &str = "Compare";
 pub const SIGNALS: &str = "Signals";
+pub const DTC: &str = "DTC";
 pub const FILTER: &str = "Filter";
 pub const COMMANDS: &str = "Commands";
 
@@ -457,7 +460,9 @@ struct TabDef {
 }
 
 use Action::*;
-use Context::{Capture as InCapture, Compare as InCompare, Global, Playback as InPlayback, Signals as InSignals};
+use Context::{
+    Capture as InCapture, Compare as InCompare, Dtc as InDtc, Global, Playback as InPlayback, Signals as InSignals,
+};
 use Item::{As, Bind, Fixed};
 
 const TABS: &[TabDef] = &[
@@ -502,6 +507,7 @@ const TABS: &[TabDef] = &[
                     Bind(Global, ViewPlayback),
                     Bind(Global, ViewCompare),
                     Bind(Global, ViewSignals),
+                    Bind(Global, ViewDtc),
                     Bind(Global, FocusNext),
                     Bind(Global, FocusPrev),
                     Bind(Global, ToggleInspector),
@@ -697,17 +703,21 @@ const TABS: &[TabDef] = &[
             SectionDef {
                 title: "Inspector",
                 items: &[
-                    Fixed("i / Enter", "pin it beside the view / go to it from a message in Playback"),
-                    Fixed("↑ ↓", "the tags and the description of the message, its signals, its notes"),
+                    Fixed("i / Enter", "open it beside the view and go to it / go to it from a message in Playback"),
+                    Fixed("↑ ↓", "the name, the tags and the description of the message, its signals, its notes"),
                     Fixed(
                         "Enter",
-                        "edit what the cursor is on: choose tags, write the description, edit the signal or note",
+                        "edit what the cursor is on: name the message, choose tags, write the description, edit the \
+                         signal or note",
                     ),
                     Fixed("t", "the tags of the message, or of the signal under the cursor"),
                     Fixed("d", "describe the message, or the signal under the cursor"),
                     Fixed("e", "whether the signal is exported"),
-                    Fixed("x / Del", "delete the signal or note; remove the description, or the tags from the message"),
-                    Fixed("Esc / Tab", "back to the table"),
+                    Fixed(
+                        "x / Del",
+                        "delete the signal or note; remove the name, the description, or the tags from the message",
+                    ),
+                    Fixed("Esc / Tab / i", "back to the table / the same / and close it"),
                 ],
             },
             SectionDef {
@@ -884,6 +894,83 @@ const TABS: &[TabDef] = &[
         ],
     },
     TabDef {
+        title: DTC,
+        scope: Some(InDtc),
+        columns: true,
+        sections: &[
+            SectionDef {
+                title: "The list of trouble codes",
+                items: &[
+                    As(Global, ViewDtc, "The DTC view: the J1939 trouble codes the captures report, and those defined"),
+                    As(InDtc, CycleSort, "Sort by ECU, by SPN, by state, or by when the codes were first reported"),
+                    Bind(InDtc, ReverseSort),
+                    Bind(InDtc, DtcScope),
+                    As(Global, Filter, "Find codes by words and numbers: an SPN, a name, an ECU, a state"),
+                    As(Global, Cancel, "Show all codes again"),
+                    Bind(InDtc, Top),
+                    Bind(InDtc, Bottom),
+                ],
+            },
+            SectionDef {
+                title: "What a code means",
+                items: &[
+                    As(Global, Rename, "Name the SPN: what it stands for, whatever the failure mode"),
+                    As(Global, Activate, "Edit the code: its own name, its description, the name of its SPN"),
+                    As(InDtc, DtcEdit, "The same"),
+                    As(Global, Describe, "Describe the code, in as many lines as it takes"),
+                    Bind(InDtc, DtcAdd),
+                    Bind(InDtc, DtcDelete),
+                ],
+            },
+            SectionDef {
+                title: "Tables of codes",
+                items: &[
+                    Bind(InDtc, DtcImport),
+                    Bind(InDtc, DtcExport),
+                    As(InDtc, CopyCsv, "Copy the same table as CSV"),
+                    Fixed(":import dtc", "import a table from any view; :export dtc writes one"),
+                    Fixed(
+                        "CSV",
+                        "the first row of a table names its columns: spn, fmi, name, description (also spn_name). A \
+                         row without an FMI names its SPN",
+                    ),
+                ],
+            },
+            SectionDef {
+                title: "In the capture",
+                items: &[
+                    As(
+                        InDtc,
+                        StepKeyFwd,
+                        "Go to where the code next appears in a list of its ECU, or is gone from one",
+                    ),
+                    As(InDtc, StepKeyBack, "Go to the change before"),
+                    As(InDtc, JumpToPlayback, "Show the diagnostic message that lists the code in Playback"),
+                    Bind(Global, TogglePlay),
+                    Bind(InDtc, Stop),
+                    Bind(InDtc, SeekBack),
+                    Bind(InDtc, SeekFwd),
+                    Bind(InDtc, SeekBackBig),
+                    Bind(InDtc, SeekFwdBig),
+                    As(InDtc, NextCapture, "Read the codes of the next capture"),
+                    As(InDtc, PrevCapture, "Read those of the capture before"),
+                    As(InDtc, CycleMode, "Single, Stacked or Merged: one capture, or all that take part"),
+                ],
+            },
+            SectionDef {
+                title: "The states, at the playhead",
+                items: &[
+                    Fixed("● active", "the ECU lists the code as active (DM1, DM12)"),
+                    Fixed("◐ pending", "it lists it as pending (DM6, DM27): detected, not confirmed"),
+                    Fixed("■ permanent", "it lists it as permanent (DM28)"),
+                    Fixed("○ inactive", "it listed it before, or lists it as previously active (DM2, DM23)"),
+                    Fixed("· not yet", "the capture has it reported, later than where the playhead is"),
+                    Fixed("· defined", "no capture on display reports it: it is in the list because it is defined"),
+                ],
+            },
+        ],
+    },
+    TabDef {
         title: FILTER,
         scope: None,
         columns: true,
@@ -970,7 +1057,9 @@ mod tests {
     #[test]
     fn every_default_binding_has_its_line() {
         let keymap = Keymap::default();
-        for context in [Context::Global, Context::Capture, Context::Playback, Context::Compare, Context::Signals] {
+        for context in
+            [Context::Global, Context::Capture, Context::Playback, Context::Compare, Context::Signals, Context::Dtc]
+        {
             for &action in Action::ALL {
                 if !keymap.keys_for(context, action).is_empty() {
                     assert!(is_placed(context, action), "{action:?} as bound in {context:?} is not in the help");
@@ -978,7 +1067,7 @@ mod tests {
             }
         }
         // And so there is nothing left over to list apart.
-        for origin in [Context::Capture, Context::Playback, Context::Compare, Context::Signals] {
+        for origin in [Context::Capture, Context::Playback, Context::Compare, Context::Signals, Context::Dtc] {
             for tab in build(&keymap, origin) {
                 assert!(tab.sections.iter().all(|s| s.title != "Other keys" && !s.entries.is_empty()), "{}", tab.title);
             }
@@ -1021,6 +1110,15 @@ mod tests {
             assert!(line(&h, ANNOTATE, action).unwrap().off, "{action:?}");
         }
         assert!(!line(&h, GENERAL, Action::Open).unwrap().off);
+        // The DTC view has none either, but there the keys that name and describe do that to a trouble code.
+        let h = help(Context::Dtc, DTC);
+        assert!(line(&h, ANNOTATE, Action::Tag).unwrap().text.ends_with("(not in the DTC view)"));
+        assert!(line(&h, GENERAL, Action::ToggleInspector).unwrap().off);
+        assert!(!line(&h, ANNOTATE, Action::Rename).unwrap().off && !line(&h, GENERAL, Action::Filter).unwrap().off);
+        let name = line(&h, DTC, Action::Rename).unwrap();
+        assert_eq!((name.keys.as_str(), name.text.starts_with("Name the SPN")), ("n", true));
+        assert_eq!(line(&h, DTC, Action::DtcDelete).unwrap().keys, "x Del");
+        assert_eq!(line(&h, DTC, Action::StepKeyFwd).unwrap().keys, ">");
 
         // Bindings of one's own are shown: in place of the default, and where the table has no place for them.
         let o = |c: &str, k: &str, a: &str| (c.to_string(), k.to_string(), a.to_string());
@@ -1053,13 +1151,14 @@ mod tests {
             (Context::Playback, PLAYBACK),
             (Context::Compare, COMPARE),
             (Context::Signals, SIGNALS),
+            (Context::Dtc, DTC),
         ] {
             let h = help(context, tab_of(context));
             assert_eq!(h.tabs[h.tab].title, tab);
         }
         assert_eq!(help(Context::Playback, "no such tab").tab, 0);
         let titles: Vec<&str> = help(Context::Playback, PLAYBACK).tabs.iter().map(|t| t.title).collect();
-        assert_eq!(titles, [GENERAL, CAPTURE, PLAYBACK, ANNOTATE, COMPARE, SIGNALS, FILTER, COMMANDS]);
+        assert_eq!(titles, [GENERAL, CAPTURE, PLAYBACK, ANNOTATE, COMPARE, SIGNALS, DTC, FILTER, COMMANDS]);
     }
 
     #[test]
@@ -1153,7 +1252,7 @@ mod tests {
             }
         }
         // The commands are one column at any width: their usages are long.
-        h.turn(5);
+        h.turn(6);
         assert_eq!(h.tabs[h.tab].title, COMMANDS);
         assert_eq!(h.layout(130).columns.len(), 1);
         h.turn(1);

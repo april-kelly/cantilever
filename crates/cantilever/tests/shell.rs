@@ -304,7 +304,7 @@ fn help_is_in_tabs_by_subject() {
         assert!(seen.contains("Play or pause") && seen.contains("Fold or unfold"), "{w}x{hgt}\n{seen}");
         assert!(seen.lines().all(|l| l.chars().count() <= w as usize));
         // Every tab can be turned to, and shows in the row of tabs when it is the one on display.
-        for title in ["Annotate", "Compare", "Signals", "Filter", "Commands", "General", "Capture", "Playback"] {
+        for title in ["Annotate", "Compare", "Signals", "DTC", "Filter", "Commands", "General", "Capture", "Playback"] {
             h.keys("right");
             assert_eq!(help_tab(&h), title);
             assert!(

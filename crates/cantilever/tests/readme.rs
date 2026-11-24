@@ -4,7 +4,7 @@ use cantilever::config::Config;
 use cantilever::keymap::{Action, Context, Keymap};
 use cantilever_core::filter::Filter;
 use cantilever_core::frame::MessageKey;
-use cantilever_core::project::{Confidence, Project};
+use cantilever_core::project::{Confidence, DtcId, Project};
 
 const README: &str = include_str!("../../../README.md");
 
@@ -42,6 +42,11 @@ fn project_example_is_valid() {
     assert_eq!(brake.signals.len(), 1);
     assert_eq!((brake.signals[0].start_bit, brake.signals[0].length), (8, 8));
     assert_eq!(brake.signals[0].confidence, Confidence::Guess);
+    // Trouble codes: the name of an SPN, and what is known of one code of it.
+    assert_eq!(project.spn_name(100), Some("Engine oil pressure"));
+    let low = project.dtc(DtcId::new(100, 1)).expect("SPN 100 FMI 1");
+    assert_eq!(low.name.as_deref(), Some("Oil pressure critically low"));
+    assert!(low.description.is_some());
     // What is written back is read back unchanged.
     let again = Project::from_toml_str(&project.to_toml_string().unwrap()).unwrap();
     assert_eq!(again, project);

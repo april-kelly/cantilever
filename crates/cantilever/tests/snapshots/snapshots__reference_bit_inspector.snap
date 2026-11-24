@@ -2,33 +2,33 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals                      project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC              project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                sort: ID ┌ Inspector ───────────────────┐
-┌ Messages (live state) · brake ───────────────────────────────────┐│ 0x2F0 (unnamed)              │
-│  ID       Name           Count     Hz DLC Data                   ││   tags: (none)               │
-│  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C││   description: (none)        │
-│  1A0      BrakeStatus      150   49.9   8 01 B4 00 95 00 FF 00 4C││                              │
-│  2F0      ?                 60   20.0   2 80 03                  ││ ● brake                      │
-│┏ Bits · 0x2F0 · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│
-│┃        7 6 5 4 3 2 1 0   No suggestions                                                        ┃│
-│┃  0 80  1 0 0 0 0 0 0 0                                                                         ┃│
-│┃  1 03  0 0 0 0 0 0 1 1                                                                         ┃│
+┌ Messages (live state) · brake ───────────────────────────────────┐│   0x1A0 BrakeStatus          │
+│  ID       Name           Count     Hz DLC Data                   ││   tags: brake                │
+│  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C││   description: Changes when  │
+│┏ Bits · 0x1A0 BrakeStatus · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│
+│┃        7 6 5 4 3 2 1 0   Signals                                                               ┃│
+│┃  0 01  0 0 0 0 0 0 0 1     PedalPos 8|8@1+ = 90 %                                              ┃│
+│┃  1 B4  1 0 1 1 0 1 0 0     Pressed 0|1@1+ = Pressed                                            ┃│
+│┃  2 00  0 0 0 0 0 0 0 0   Notes                                                                 ┃│
+│┃  3 95  1 0 0 1 0 1 0 1     byte 3: looks like a rolling counter                                ┃│
+│┃  4 00  0 0 0 0 0 0 0 0                                                                         ┃│
+│┃  5 FF  1 1 1 1 1 1 1 1   Suggestions (Tab next · a accept)                                     ┃│
+│┃  6 00  0 0 0 0 0 0 0 0   ▸ byte 7 looks like a checksum                                        ┃│
+│┃  7 4C  0 1 0 0 1 1 0 0     byte 2 is constant 0x00                                             ┃│
+│┃                            bytes 4-6 are constant 00 FF 00                                     ┃│
 │┃                                                                                                ┃│
 │┃                                                                                                ┃│
 │┃                                                                                                ┃│
 │┃                                                                                                ┃│
 │┃                                                                                                ┃│
-│┃                                                                                                ┃│
-│┃                                                                                                ┃│
-│┃                                                                                                ┃│
-│┃ cursor: byte 0 bit 7 (bit 7 overall) · flipped 2×                                              ┃│
+│┃ cursor: byte 0 bit 7 (bit 7 overall) · flipped 0×                                              ┃│
 │┃ ←→↑↓ move · v bits · V bytes · o byte order · S signal · d note · x delete · c capture         ┃│
 │┃ dim bits never change · Space play · , . step · u undo · Esc close                             ┃│
 │┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│
-│                                                                  ││                              │
-│                                                                  ││                              │
-└──────────────────────────────────────────────────────────────────┘│                              │
-┌ Transport ───────────────────────────────────────────────────────┐│                              │
-│ ⏸ PAUSED  x1    00:03.000 / 00:04.998  ━━━━━━━━━━━━━━●────────── ││                              │
+└──────────────────────────────────────────────────────────────────┘│     = 90 %                   │
+┌ Transport ───────────────────────────────────────────────────────┐│   Pressed 0|1@1+             │
+│ ⏸ PAUSED  x1    00:03.000 / 00:04.998  ━━━━━━━━━━━━━━●────────── ││     = Pressed                ↓
 └──────────────────────────────────────────────────────────────────┘└──────────────────────────────┘
  Space play/pause  ] faster  → seek  . step  v trace  t tag  n name  d describe  B bits  / filter

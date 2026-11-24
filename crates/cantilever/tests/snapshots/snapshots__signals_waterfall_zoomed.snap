@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC                                  project: untitled*
  Capture: ● brake ▾ 1 of 2 with this message ({ } switch)
 ┌ 0x1A0 BrakeStatus · 8 bytes · payload at 00:03.000 · 250 frames · 50.0 Hz ───────────────────────────────────────────┐
 │ byte  0  01    1  B4    2  00    3  95    4  00    5  FF    6  00    7  4C                                           │

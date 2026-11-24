@@ -326,6 +326,7 @@ impl App {
         // What was kept up with the recording is rebuilt once from the whole of it.
         self.slots[slot].trace = TraceIndex::default();
         self.slots[slot].j1939 = None;
+        self.slots[slot].dtc = None;
         self.compare.dirty = true;
         self.filter_gen += 1;
         // Playback that was following has nothing left to follow: it stops where the capture ends.

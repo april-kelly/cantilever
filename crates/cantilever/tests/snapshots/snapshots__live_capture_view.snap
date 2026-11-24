@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals           ● LIVE vcan0  project: bench*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC   ● LIVE vcan0  project: bench*
  Capture: ● vcan0 LIVE   timeline: every capture starts at 0           1 capture · 1 being recorded
 ┌ Captures · 1 ────────────────────────────────────────────────────────────────────────────────────┐
 │  #     Capture     State        Frames  IDs Length      Bitrate       Offset     File            │

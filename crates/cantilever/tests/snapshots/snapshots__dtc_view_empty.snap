@@ -1,0 +1,24 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC               project: untitled
+ Capture: (none)   raw CAN: no codes are read from the captures                           sort: ECU
+┏ Trouble codes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃                                                                                                  ┃
+┃  No trouble codes: no capture is open, and none is defined.                                      ┃
+┃                                                                                                  ┃
+┃  a  add a code, or the name of an SPN, by hand                                                   ┃
+┃  I  import a table of codes (CSV: spn, fmi, name, description)                                   ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ Transport ───────────────────────────────────────────────────────────────────────────────────────┐
+│ ■ STOPPED x1    00:00.000 / 00:00.000  ●──────────────────────────────────────────────────────── │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ Enter edit  n name the SPN  d describe  a add  Del delete  > next change  I import  w export

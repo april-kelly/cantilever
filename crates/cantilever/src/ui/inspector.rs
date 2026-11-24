@@ -51,7 +51,9 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// Title and payload of the frame under the trace cursor, when the trace is showing.
+/// Title and payload of the frame under the trace cursor, when the trace is
+/// showing. The cursor is on a row and the selected message stays selected
+/// wherever that is, so a frame of another message is named as such.
 fn trace_frame(app: &mut App) -> Option<(String, Vec<u8>)> {
     if app.view != crate::app::View::Playback || !app.playback.trace {
         return None;
@@ -74,9 +76,13 @@ fn trace_frame(app: &mut App) -> Option<(String, Vec<u8>)> {
         None
     };
     let time = crate::util::fmt_secs(frame.ts_us);
+    let shown = session.as_ref().map_or(frame.key, |m| m.virtual_key());
+    let selected = app.sel_key.is_some_and(|key| key == frame.key || key == shown);
+    let of = if selected { String::new() } else { format!(" 0x{}", shown.id_hex()) };
     Some(match session {
-        Some(m) => (format!("Reassembled at {time} · {} bytes", m.data.len()), m.data),
-        None => (format!("Frame at {time} · {} bytes", frame.len), cap.data(&frame).to_vec()),
+        Some(m) => (format!("Reassembled{of} at {time} · {} bytes", m.data.len()), m.data),
+        None if selected => (format!("Frame at {time} · {} bytes", frame.len), cap.data(&frame).to_vec()),
+        None => (format!("Frame of{of} at {time} · {} bytes", frame.len), cap.data(&frame).to_vec()),
     })
 }
 
@@ -186,8 +192,10 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let cursor = focused.then_some(app.inspector.cursor);
     let gutter = |selected: bool| Span::styled(if selected { "▸ " } else { "  " }, theme.accent());
 
+    // The ID and the name. The name is the first of the fields the cursor
+    // goes to: it is there, saying `(unnamed)`, before the message has one.
     let (name, hint) = app.display_name(key);
-    let mut head = vec![Span::styled(format!("0x{}", key.id_hex()), theme.title())];
+    let mut head = vec![gutter(cursor == Some(0)), Span::styled(format!("0x{}", key.id_hex()), theme.title())];
     if key.fd {
         head.push(Span::styled(" FD", theme.accent()));
     }
@@ -197,7 +205,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     } else {
         Span::styled(name, if hint { dim } else { theme.text().add_modifier(Modifier::BOLD) })
     });
-    lines.push(Line::from(head));
+    push_field(&mut lines, &mut item_lines, vec![head], (cursor == Some(0)).then(|| theme.selected()));
 
     if key.extended && app.is_j1939() {
         let id = J1939Id::from_can_id(key.id);
@@ -216,7 +224,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     // (long CAN FD and reassembled transport payloads do not fit a table row).
     if let Some((title, payload)) = frame_dump {
         lines.push(Line::raw(""));
-        lines.push(Line::styled(title, theme.header()));
+        lines.extend(wrap(&title, width).into_iter().map(|l| Line::styled(l, theme.header())));
         let per_line = ((width.saturating_sub(5)) / 3).clamp(4, 16);
         for (i, chunk) in payload.chunks(per_line).enumerate() {
             lines.push(Line::from(vec![
@@ -227,14 +235,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         lines.push(Line::raw(""));
     }
 
-    // The fields of the message itself. They are there whether or not they
-    // say anything yet, so that the cursor can go to them and fill them in.
-    let tags_label = vec![gutter(cursor == Some(0)), Span::styled("tags: ", dim)];
+    // The other fields of the message itself. They too are there whether or
+    // not they say anything yet, so that the cursor can go to them and fill
+    // them in.
+    let tags_label = vec![gutter(cursor == Some(1)), Span::styled("tags: ", dim)];
     let tags = match ann.map(|m| &m.tags).filter(|tags| !tags.is_empty()) {
         Some(tags) => tag_lines(app, tags_label, tags, width),
         None => vec![tags_label.into_iter().chain([Span::styled("(none)", dim)]).collect()],
     };
-    push_field(&mut lines, &mut item_lines, tags, (cursor == Some(0)).then(|| theme.selected()));
+    push_field(&mut lines, &mut item_lines, tags, (cursor == Some(1)).then(|| theme.selected()));
     const LABEL: &str = "description:";
     let described = match ann.and_then(|m| m.description.as_deref()) {
         Some(text) => wrap(&format!("{LABEL} {text}"), width.saturating_sub(4))
@@ -242,15 +251,15 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
             .enumerate()
             .map(|(i, l)| match (i, l.strip_prefix(LABEL)) {
                 (0, Some(rest)) => {
-                    vec![gutter(cursor == Some(1)), Span::styled(LABEL, dim), Span::raw(rest.to_string())]
+                    vec![gutter(cursor == Some(2)), Span::styled(LABEL, dim), Span::raw(rest.to_string())]
                 }
-                (0, None) => vec![gutter(cursor == Some(1)), Span::raw(l)],
+                (0, None) => vec![gutter(cursor == Some(2)), Span::raw(l)],
                 _ => vec![Span::raw(format!("    {l}"))],
             })
             .collect(),
-        None => vec![vec![gutter(cursor == Some(1)), Span::styled(format!("{LABEL} (none)"), dim)]],
+        None => vec![vec![gutter(cursor == Some(2)), Span::styled(format!("{LABEL} (none)"), dim)]],
     };
-    push_field(&mut lines, &mut item_lines, described, (cursor == Some(1)).then(|| theme.selected()));
+    push_field(&mut lines, &mut item_lines, described, (cursor == Some(2)).then(|| theme.selected()));
     if let Some(m) = ann {
         let mut meta = Vec::new();
         if m.confidence != Confidence::Unknown {
@@ -391,7 +400,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     let height = inner.height as usize;
     let mut scroll = app.inspector.scroll.min(lines.len().saturating_sub(height));
     if let Some((item, &line)) = cursor.and_then(|c| item_lines.get(c).map(|line| (c, line))) {
-        if item < 2 && line + 2 <= height {
+        if item < 3 && line + 2 <= height {
             // The fields of the message are the top of the page: show it from the top.
             scroll = 0;
         } else if line < scroll {

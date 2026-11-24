@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC                                  project: untitled*
  Capture: ● brake ▾ Single   timeline: every capture starts at 0                                             3 captures
 ┏ Captures · 3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃  #     Capture     State        Frames  IDs Length      Bitrate       Offset     File                                ┃

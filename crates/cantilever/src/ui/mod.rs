@@ -4,6 +4,7 @@
 pub mod bits;
 pub mod capture;
 pub mod compare;
+pub mod dtc;
 pub mod help;
 pub mod inspector;
 pub mod playback;
@@ -36,6 +37,27 @@ pub fn inspector_width(total: u16) -> u16 {
 }
 /// Below this width the Inspector only shows while it has the focus.
 pub const WIDE: u16 = 100;
+
+/// Whether the view on display has the room to keep the Inspector pinned
+/// beside it on a screen `width` columns wide. In Compare the capture
+/// columns come first: the Inspector only stays when every capture still
+/// fits beside it.
+pub fn inspector_fits(app: &App, width: u16) -> bool {
+    match app.view {
+        View::Playback => width >= WIDE,
+        View::Compare => width >= INSPECTOR_MIN_WIDTH + compare::min_width(app.ready_slots().len()),
+        // The graph wants every column, and says itself what the Inspector would.
+        View::Signals => false,
+        // Captures and trouble codes, not messages: there is nothing for the Inspector to show.
+        View::Capture | View::Dtc => false,
+    }
+}
+
+/// Whether a screen `width` columns wide can show the Inspector at all,
+/// beside something of the view it belongs to.
+pub fn inspector_has_room(width: u16) -> bool {
+    width > INSPECTOR_MIN_WIDTH + 30
+}
 
 /// Write `text` at (`x`, `y`), clipped to `width` columns and to the buffer.
 /// Returns the column after the text.
@@ -132,24 +154,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
     draw_tabs(frame, app, tabs);
 
-    let detail_open = app.view == View::Compare && app.compare.detail.is_some();
-    // In Compare the capture columns come first: the Inspector only stays
-    // when every capture still fits beside it.
-    let fits = match app.view {
-        View::Playback => body.width >= WIDE,
-        View::Compare => body.width >= INSPECTOR_MIN_WIDTH + compare::min_width(app.ready_slots().len()),
-        // The graph wants every column, and says itself what the Inspector would.
-        View::Signals => false,
-        // Captures, not messages: there is nothing for the Inspector to show.
-        View::Capture => false,
-    };
     // Shown when asked for and there is room, and whenever it has the focus.
-    let has_inspector = matches!(app.view, View::Playback | View::Compare);
-    let show_inspector =
-        !detail_open && has_inspector && ((app.inspector.visible && fits) || app.focus == Focus::Inspector);
-    let (main, side) = if show_inspector && body.width > INSPECTOR_MIN_WIDTH + 30 {
+    let (main, side) = if app.inspector_shown() && inspector_has_room(body.width) {
         let width = match app.view {
-            View::Playback | View::Signals | View::Capture => inspector_width(body.width),
+            View::Playback | View::Signals | View::Capture | View::Dtc => inspector_width(body.width),
             // The comparison table takes what it needs first.
             View::Compare => body
                 .width
@@ -166,6 +174,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         View::Playback => playback::draw(frame, app, main),
         View::Compare => compare::draw(frame, app, main),
         View::Signals => signals::draw(frame, app, main),
+        View::Dtc => dtc::draw(frame, app, main),
     }
     if let Some(side) = side {
         app.layout.inspector = side;
@@ -184,6 +193,7 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
         (View::Playback, " 1 Playback "),
         (View::Compare, " 2 Compare "),
         (View::Signals, " 3 Signals "),
+        (View::Dtc, " 4 DTC "),
     ] {
         let style = if app.view == view { theme.selected().patch(theme.accent()) } else { theme.dim() };
         let start = x;
@@ -291,6 +301,14 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
     let items: Vec<(String, String)> = if app.focus == Focus::Inspector {
         // What the keys do depends on what the cursor is on.
         let pairs: &[(&str, &str)] = match app.inspector_item() {
+            Some(InspectorItem::Name) => &[
+                ("↑↓", "select"),
+                ("Enter", "name the message"),
+                ("x", "clear the name"),
+                ("t", "tag"),
+                ("d", "describe"),
+                ("Esc", "back"),
+            ],
             Some(InspectorItem::Tags) => &[
                 ("↑↓", "select"),
                 ("Enter", "choose tags"),
@@ -409,6 +427,23 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
                     (CopyCsv, "copy CSV"),
                     (Tag, "tag"),
                     (Filter, "filter"),
+                    (Help, "help"),
+                ],
+            ),
+            View::Dtc => hints(
+                app,
+                ctx,
+                &[
+                    (Activate, "edit"),
+                    (Rename, "name the SPN"),
+                    (Describe, "describe"),
+                    (DtcAdd, "add"),
+                    (DtcDelete, "delete"),
+                    (StepKeyFwd, "next change"),
+                    (DtcImport, "import"),
+                    (DtcExport, "export"),
+                    (Filter, "find"),
+                    (TogglePlay, "play"),
                     (Help, "help"),
                 ],
             ),

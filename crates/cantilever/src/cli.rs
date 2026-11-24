@@ -63,6 +63,10 @@ pub struct Cli {
     #[arg(long, value_name = "CSV")]
     names: Option<PathBuf>,
 
+    /// CSV table of J1939 trouble codes to import into the project (repeatable)
+    #[arg(long, value_name = "CSV")]
+    dtc: Vec<PathBuf>,
+
     /// Initial filter expression
     #[arg(long, value_name = "EXPR")]
     filter: Option<String>,
@@ -427,7 +431,7 @@ fn session(cli: &Cli) -> Result<App, String> {
     if let Some(theme) = app.config.theme {
         app.theme = Theme::new(theme);
     }
-    for f in cli.files.iter().chain(&cli.dbc) {
+    for f in cli.files.iter().chain(&cli.dbc).chain(&cli.dtc) {
         if !f.is_file() {
             return Err(format!("{}: no such file", f.display()));
         }
@@ -491,6 +495,11 @@ fn session(cli: &Cli) -> Result<App, String> {
         app.dirty = false;
     }
     app.status = None;
+    // Tables of trouble codes. Like a database, a table is an edit and one
+    // undo step, and one that says something else than the project asks first.
+    for f in &cli.dtc {
+        app.import_dtcs(f)?;
+    }
     // Under the question about an autosave, if there is one: that is answered first.
     if let Some(interface) = &cli.live {
         app.open_live(Some(interface.as_str()).filter(|name| !name.is_empty()));
@@ -584,6 +593,33 @@ mod tests {
         assert_eq!((cli.live.as_deref(), cli.files.len()), (Some("can0"), 1));
         let cli = Cli::try_parse_from(["cantilever", "idle.log", "--live"]).unwrap();
         assert_eq!((cli.live.as_deref(), cli.files.len()), (Some(""), 1));
+        let cli =
+            Cli::try_parse_from(["cantilever", "truck.log", "--j1939", "--dtc", "a.csv", "--dtc", "b.csv"]).unwrap();
+        assert_eq!((cli.dtc.len(), cli.files.len(), cli.j1939), (2, 1, true));
+    }
+
+    #[test]
+    fn tables_of_trouble_codes_on_the_command_line_are_imported() {
+        use cantilever_core::project::DtcId;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (log, table) = (root.join("tests/data/dtc.log"), root.join("tests/data/dtc_codes.csv"));
+        let start = |args: &[&Path]| {
+            let args = [Path::new("cantilever"), Path::new("--no-config")].into_iter().chain(args.iter().copied());
+            session(&Cli::try_parse_from(args).unwrap())
+        };
+        let mut app = start(&[&log, Path::new("--j1939"), Path::new("--dtc"), &table]).unwrap();
+        let said = app.status.as_ref().map(|s| s.text.clone()).unwrap_or_default();
+        assert_eq!(said, "Imported dtc_codes.csv: 2 codes and 2 SPN names new, 0 completed, 0 unchanged");
+        assert_eq!(app.project.spn_name(100), Some("Engine oil pressure"));
+        assert!(app.project.dtc(DtcId::new(520_200, 31)).is_some());
+        // Unlike opening a log, an import is something to save.
+        assert!(app.dirty && app.popups.is_empty());
+        app.wait_for_loads();
+        assert_eq!(app.dtc_rows().len(), 4, "the codes the capture reports");
+        // Nothing starts with a table that is missing or is none.
+        let err = |args: &[&Path]| start(args).err().expect("refused");
+        assert!(err(&[Path::new("--dtc"), &root.join("tests/data/absent.csv")]).contains("absent.csv: no such file"));
+        assert!(err(&[Path::new("--dtc"), &log]).contains("dtc.log: no `spn` column"));
     }
 
     #[test]

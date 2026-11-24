@@ -6,9 +6,9 @@ learn, and export the result as a DBC file that cantools, SavvyCAN, CANdb++ or
 python-can can load.
 
 ```
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals                      project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC              project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                sort: ID ┌ Inspector ───────────────────┐
-┏ Messages (live state) · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│ 0x1A0 BrakeStatus            │
+┏ Messages (live state) · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│   0x1A0 BrakeStatus          │
 ┃  ID       Name           Count     Hz DLC Data                   ┃│   tags: brake                │
 ┃  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C┃│   description: Changes when  │
 ┃  1A0      BrakeStatus      150   49.9   8 01 B4 00 95 00 FF 00 4C┃│     the pedal is pressed.    │
@@ -20,14 +20,15 @@ python-can can load.
 └──────────────────────────────────────────────────────────────────┘└──────────────────────────────┘
 ```
 
-(The Playback view, with the Inspector pinned beside it by `i`.)
+(The Playback view, with the Inspector that `i` opens beside it.)
 
 The typical workflow: record a baseline log and a log of "the thing happening"
 (with `candump`, or here: see [Live capture](#live-capture)), look at the
 Compare view for what differs, then name, tag and describe the interesting
 messages and bits, and try out in the Signals view what the bytes of a message
-might mean. Annotations live in a small TOML project file; the DBC is an
-export of it.
+might mean. On a J1939 bus the DTC view lists the trouble codes the ECUs
+report, to be named and described as well. Annotations live in a small TOML
+project file; the DBC is an export of it.
 
 ## Build and run
 
@@ -53,7 +54,8 @@ cantilever export --project p.cantilever.toml --out car.dbc [--include-guesses]
 Useful options: `--split-iface` (one capture per interface of a multi-bus
 log), `--iface can1`, `--bitrate 500k` or `--bitrate idle.log=250k` (for bus
 load), `--dbc FILE` (import a DBC whatever its extension; repeatable),
-`--j1939`, `--names pgns.csv`, `--filter EXPR`, `--cache`, `--theme
+`--j1939`, `--names pgns.csv`, `--dtc codes.csv` (import a table of J1939
+trouble codes; repeatable), `--filter EXPR`, `--cache`, `--theme
 auto|truecolor|256|mono`, `--log-file FILE`.
 
 ### Input formats
@@ -200,7 +202,7 @@ per frame, which is some 290 MB for an hour at 2000 frames a second.
 **Capture** (`0`) is where captures come from and are looked after:
 
 ```
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals                      project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC              project: untitled*
  Capture: ● brake ▾ Single   timeline: every capture starts at 0                         3 captures
 ┏ Captures · 3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃  #     Capture     State        Frames  IDs Length      Bitrate       Offset     File            ┃
@@ -264,27 +266,48 @@ period histogram and a sparkline of the byte or signal under the cursor.
 one lane per signal, and reshapes signals with single keys; see
 [Trying out signals](#trying-out-signals).
 
+**DTC** (`4`) lists the J1939 trouble codes the ECUs report in their
+diagnostic messages, with what each is doing at the playhead, and keeps what
+you know about them; see [Trouble codes](#trouble-codes-dtc).
+
+**The selected message** is the same in every view. The message under the
+cursor in Playback is the one under the cursor in Compare, the one Signals
+plots and the one the Inspector shows, and it stays that until you move a
+cursor to another one: the views can be changed as often as it takes to look
+at one message from all sides. Coming from Compare with a message the capture
+on display does not have, Playback shows a capture that has it. In the Trace,
+where the cursor is on a frame, the frames of the selected message are marked
+`▸`. (Before you have chosen a message each table has its cursor on its first
+row: the Monitor on the first ID, Compare on what differs most. Doing
+something to the message under the cursor, such as opening or naming it, is
+choosing it.)
+
 The Inspector shows what is known about the selected message in Playback and
-Compare: its tags and its description (both are there, saying `(none)`, before
-anything is known), figures per capture, its signals and its notes. It is
-hidden until asked for: `i` pins it to the right of the view (and hides it
-again), and `Enter` on a message in Playback opens it for as long as it has
-the focus (`Esc` or `Tab` leaves). There `↑` `↓` move over the tags, the
-description, the signals and the notes, and what the cursor is on is edited
-with `Enter` (tags are chosen, the description is written, a signal or a note
-is edited) and removed with `x`: a signal or a note is deleted, the
-description cleared, the tags taken off the message. The cursor starts on the
-first signal when the message has signals; the tags and the description are
-above it. The bottom line says what the keys do where the cursor is.
+Compare: its name, its tags and its description (all three are there, saying
+`(unnamed)` or `(none)`, before anything is known), figures per capture, its
+signals and its notes. It is hidden until asked for. `i` opens it to the
+right of the view with the cursor in it, since it is opened to be used, and
+`i` again closes it; `Enter` on a message in Playback goes to it too. `Esc`
+or `Tab` give the keys back to the table: on a screen of 100 columns or more
+the Inspector then stays open beside it, and on a narrower one it is there
+for as long as it has the keys. In the Inspector `↑` `↓` move over the name,
+the tags, the description, the signals and the notes, and what the cursor is
+on is edited with `Enter` (the message is named, tags are chosen, the
+description is written, a signal or a note is edited) and removed with `x`: a
+signal or a note is deleted, the name or the description cleared, the tags
+taken off the message. The cursor starts on the first signal when the message
+has signals, with the name, the tags and the description above it, and on
+the name otherwise. The bottom line says what the keys do where the cursor
+is.
 
 The capture on display is named in every view: in the line under the tabs in
-Capture, Playback and Signals (`Capture: ● brake`), per column group in
+Capture, Playback, Signals and DTC (`Capture: ● brake`), per column group in
 Compare, and with `LIVE` beside it while it is being recorded.
 
 ### Keys
 
 `?` opens the help: every key and every command, in tabs by subject (General,
-Capture, Playback, Annotate, Compare, Signals, Filter, Commands), each with
+Capture, Playback, Annotate, Compare, Signals, DTC, Filter, Commands), each with
 what belongs together under a heading. It opens on the tab of the view it is
 asked for in, and shows the keys as they are bound, also where the config file
 changed them. `←` `→` turn the tabs. `/` searches all of them at once: for
@@ -297,7 +320,7 @@ The most used keys:
 
 | Key | Action |
 | --- | --- |
-| `0` `1` `2` `3` | the Capture, Playback, Compare and Signals views |
+| `0` `1` `2` `3` `4` | the Capture, Playback, Compare, Signals and DTC views |
 | `Space` | play / pause |
 | `[` `]` `=` | slower, faster, back to 1x (0.01x … 100x, max) |
 | `←` `→`, `Shift-←` `Shift-→` | seek 1 s, 10 s |
@@ -309,7 +332,7 @@ The most used keys:
 | `s` `r` `x` `b` | sort column, reverse, hide static IDs, binary payloads |
 | `c`, `C`, `{` `}` | display mode, capture selector, previous / next capture |
 | `L` | capture live from a CAN interface, or stop capturing |
-| `i`, `Enter`, `Tab` | pin the Inspector, open it for the selected message, move the focus |
+| `i`, `Enter`, `Tab` | open the Inspector and go to it (or close it), go to it from a message, move the focus |
 | `m`, `'` `"` | add a bookmark, next / previous bookmark |
 | `A` | mark this moment in each capture, then align the captures on it |
 | `t` `n` `d` `N` | tag, name, describe, set the transmitting node |
@@ -333,8 +356,8 @@ timeline.
 `goto <time>`, `speed <factor|max>`, `stop`, `filter [expr]`,
 `filter save|load|delete <name>`, `filters`, `tags`, `nodes`, `bookmarks`,
 `name <name>`, `tag <tag>`, `export dbc [file]`, `export compare <file.csv>`,
-`export log <file>`, `import dbc <file>`,
-`graph line|histogram|waterfall|auto`, `protocol raw|j1939`,
+`export log <file>`, `import dbc <file>`, `export dtc <file.csv>`,
+`import dtc <file.csv>`, `graph line|histogram|waterfall|auto`, `protocol raw|j1939`,
 `compare-by id|pgn`, `names <file.csv>`, `apply-names [all]`, `j1939-nodes`,
 `claims`, `tp on|off`, `errors`, `set <option> <value>`, `undo`, `redo`,
 `help [words]`. Captures are named by their number (the Capture view shows
@@ -380,8 +403,8 @@ Everything is optional and can be partial: a tag alone is a valid annotation.
   screen has the room.
 * **Name** (`n`) and **description** (`d`, multi-line; `Ctrl-s` saves). Each
   message and signal has a confidence: Unknown, Guess, Likely or Confirmed
-  (`Alt-1`…`Alt-4` in the description editor). The Inspector shows the
-  description in full, and `Enter` on it there edits it.
+  (`Alt-1`…`Alt-4` in the description editor). The Inspector shows the name
+  first and the description in full, and `Enter` on either there edits it.
 * **Bit inspector** (`B`): the payload as a byte × bit grid with the live
   value, how often each bit flips, and defined signals overlaid. Select bits
   (`v`) or bytes (`V`), then `d` attaches a free-text note or `S` opens the
@@ -405,7 +428,7 @@ trying: every change is one key, redraws the graph at once and is one undo
 step.
 
 ```
- cantilever  0 Capture   1 Playback   2 Compare   3 Signals                      project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC              project: untitled*
  Capture: ● brake ▾ 1 of 2 with this message ({ } switch)
 ┌ 0x1A0 BrakeStatus · 8 bytes · payload at 00:03.000 · 250 frames · 50.0 Hz ───────────────────────┐
 │ byte  0  01    1  B4    2  00    3  95    4  00    5  FF    6  00    7  4C                       │
@@ -513,11 +536,107 @@ pgn,spn,name,start_bit,length,factor,offset,unit
 0xFEF1,84,Vehicle Speed,2.1,16,0.00390625,0,km/h
 ```
 
+### Trouble codes (DTC)
+
+The DTC view (`4`) reads the J1939 diagnostic messages of the captures: DM1
+(active trouble codes) and its relatives DM2, DM6, DM12, DM23, DM27 and DM28,
+in single frames and, when an ECU lists more than one code, reassembled from
+the transport protocol. A row is a trouble code as one ECU reports it: its
+SPN, which says what is in trouble, and its FMI, which says in what way.
+
+```
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals   4 DTC       project: untitled*  J1939
+ Capture: ● dtc   3 ECUs report · 4 codes · 3 active at 00:05.500                         sort: ECU
+┏ Trouble codes · 4 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃  State       ECU          SPN FMI Name                            Count Lamps     First      Last┃
+┃  ● active    00 ECU_00    100   1 Oil pressure critically low         3 ·RA·  00:02.200 00:08.600┃
+┃  ● active    00 ECU_00    110   0 Engine coolant temperature: abo     1 ·RA·  00:04.300 00:09.200┃
+┃  · not yet   00 ECU_00    190   2 erratic, intermittent or incorr     1       00:08.600 00:08.600┃
+┃  ● active    0B ECU_0B 520200  31 Trailer brake warning              12 ···P  00:00.400 00:09.400┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ SPN 100 FMI 1 · ECU 00 ──────────────────────────────────────────────────────────────────────────┐
+│ Failure  FMI 1: below normal range (most severe)                                                 │
+│ SPN      Engine oil pressure                                                                     │
+│ Name     Oil pressure critically low                                                             │
+│ About    Seen with the sender unplugged.                                                         │
+│          The red lamp follows a few seconds later.                                               │
+│ ECU      00 ECU_00 · its lamps now: red stop on, amber warning on                                │
+│ Reports  DM1 active · 00:02.200 – 00:06.300 · 5 messages · count 3 · red stop on, … · and 1 more │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Transport ───────────────────────────────────────────────────────────────────────────────────────┐
+│ ⏸ PAUSED  x1    00:05.500 / 00:09.920  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━●───────────────────────── │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+Like the Monitor, the table says how things are at the playhead. A code is
+*active* while the last DM1 (or DM12) of its ECU lists it, *pending* or
+*permanent* while DM6, DM27 or DM28 do, *inactive* once it is gone from those
+lists or when DM2 or DM23 list it as previously active, and *not yet* where
+the capture only has it later. Beside that are the occurrence count the ECU
+sends, the lamps it lights while it lists the code (`M` malfunction
+indicator, `R` red stop, `A` amber warning, `P` protect; in lower case while
+they flash), and when the code was first and last listed. Under the table is
+everything about the code under the cursor, with every list it was in. `<`
+and `>` move the playhead to where that code next appears in a list or is
+gone from one, and `p` shows the diagnostic message itself in Playback.
+
+What a code means is yours to say, on two levels. `n` names the **SPN**
+(`Engine oil pressure`): every code of that SPN goes by the name, with its
+failure mode, which cantilever spells out for the 32 FMIs in words of its
+own. `Enter` edits the **code**: a name of its own (`Oil pressure critically
+low`) and a description, which `d` writes in as many lines as it takes. An
+SPN that a signal of the project carries, or that the name table (`:names`)
+knows, goes by that name until it is given one here. `a` adds a code no
+capture reports; such codes are in the list as *defined* (`v` hides them).
+`x` deletes what is defined for a code, and `u` undoes any of this.
+
+| Key | Action |
+| --- | --- |
+| `↑` `↓`, `s` `r`, `/`, `v` | select; sort (by ECU, SPN, state, first report) and reverse; find by words and numbers; hide what is only defined |
+| `n`, `Enter`, `d` | name the SPN; edit the code's own name and description; write the description |
+| `a`, `x` | add a code or the name of an SPN by hand; delete what is defined for the code |
+| `I`, `w`, `y` | import a table of codes; write one; copy it as CSV |
+| `<` `>`, `p` | to the previous / next change of the code; show its diagnostic message in Playback |
+| `Space` `←` `→` `Backspace` | play, seek and stop as in Playback |
+| `{` `}`, `c` | another capture; Single, Stacked or Merged (the rows then say which capture they are from) |
+
+**Tables of codes.** `I` (or `:import dtc file.csv`, or `--dtc file.csv` at
+the start) merges a table into the project, and `w` (or `:export dtc
+file.csv`) writes one. A table is CSV, with
+commas, semicolons or tabs, whose first row names its columns:
+
+```
+spn,fmi,spn_name,name,description
+100,,Engine oil pressure,,
+100,1,,Oil pressure critically low,"Seen with the sender unplugged."
+520200,31,,Trailer brake warning,
+```
+
+Only `spn` is needed. A row without an FMI names its SPN, from `spn_name` or
+else `name`; a table with a single column of text, such as a vendor's
+`SPN;FMI;Description`, has the names of its codes there. Columns with other
+headings are passed over, and rows that cannot be used are listed after the
+import. What the project lacks is added. Where a table says something else
+than the project you are asked whose word to take, and an import is one undo
+step. A table that is written has what is defined and, per capture and ECU,
+what was reported (`listed_as`, `occurrence_count`, `first_seen_s`,
+`last_seen_s`, `reports`, `lamps`): it serves as a report, and reads back as
+the definitions.
+
+No SAE data is bundled here either: the names of SPNs are yours, or your
+tables'. The view reads lists of codes and nothing else, so freeze frames
+(DM4, DM25), readiness (DM5) and the lamps of single codes (DM31) are not
+decoded, and since cantilever never sends a frame, codes are neither
+requested nor cleared. An ECU that sets the conversion method bit lays its
+SPNs out in one of three older ways and does not say which: such a code is
+shown read the current way, with the two other readings in its details.
+
 ## Project file
 
 `Ctrl-s` writes `<name>.cantilever.toml`: capture references (relative path, label,
 colour, offset, interface, bitrate, SHA-256), tags, nodes, bookmarks, saved
-filters, export settings and the annotations. Frames are never stored;
+filters, export settings, the annotations, and what is known of J1939 trouble
+codes. Frames are never stored;
 captures are parsed again on open (`--cache` keeps a binary cache next to the
 project). A live capture is in the project as the log it was recorded to. Saves are atomic, and a modified project is autosaved every 60 s to
 `<project>.autosave`, which is offered for recovery after a crash.
@@ -544,6 +663,13 @@ length = 8
 factor = 0.4
 unit = "%"
 confidence = "guess"
+
+[spn]
+100 = "Engine oil pressure"
+
+[dtc.100.1]
+name = "Oil pressure critically low"
+description = "Seen with the sender unplugged."
 ```
 
 A signal is an unsigned integer unless it says `signed = true` or
@@ -553,7 +679,9 @@ adds `exponent_bits = 4`. Message keys are the hex ID, with an `x` suffix for 29
 signal's **least significant bit**, counted as `byte * 8 + bit` with bit 0 the
 LSB of each byte, for both byte orders. That differs from DBC, which numbers
 Motorola signals from their most significant bit; the conversion happens on
-export and import, and the UI shows the DBC notation (`7|16@0+`).
+export and import, and the UI shows the DBC notation (`7|16@0+`). `[spn]` has
+the names of J1939 SPNs as trouble codes go by them, and `[dtc.<spn>.<fmi>]`
+what is known of one trouble code.
 
 ## DBC export and import
 
@@ -610,7 +738,7 @@ rate = 0.15
 dlc = 0.10
 bits = 0.25
 
-[keys.playback]              # contexts: global, capture, playback, compare, signals
+[keys.playback]              # contexts: global, capture, playback, compare, signals, dtc
 p = "play-pause"
 [keys.global]
 q = "none"                   # unbind
@@ -654,8 +782,8 @@ INSTA_UPDATE=always cargo test -p cantilever --test snapshots   # re-record scre
 ```
 
 * `crates/cantilever-core` — frame and capture model, parser, statistics,
-  comparison, playback engine, filter language, J1939, project model. No UI
-  dependencies.
+  comparison, playback engine, filter language, J1939 and its diagnostics
+  (trouble codes), project model. No UI dependencies.
 * `crates/cantilever-dbc` — DBC export, import (via `can-dbc`) and merge.
 * `crates/cantilever-socketcan` — live capture: the CAN interfaces of the
   machine and their settings (read from `ip -details -json link show`), the

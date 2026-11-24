@@ -168,4 +168,59 @@ pgn,spn,name,start_bit,length,factor,offset,unit
 0xF004,513,Actual Torque,3.1,8,1,-125,%
 0xFEF1,84,Vehicle Speed,2.1,16,0.00390625,0,km/h
 """)
+# J1939 diagnostics: three ECUs sending DM1 once a second, and a DM2 on request.
+# The engine has no fault at first, one from 2 s (amber lamp), a second one
+# from 4 s (the list then takes a transport session, and the red lamp is on),
+# and the first is gone from 7 s. The brakes report a proprietary code
+# throughout; the transmission reports that it has none.
+def dtc(spn, fmi, count):
+    return bytes([spn & 0xFF, (spn >> 8) & 0xFF, ((spn >> 16) << 5) | fmi, count])
+def report(t, pgn, sa, lamps, flash, codes):
+    """A list of trouble codes: one frame, or announced to all and sent in packets."""
+    body = bytes([lamps, flash]) + (b"".join(codes) if codes else bytes(4))
+    if len(body) <= 8:
+        return [(t, j(6, pgn, 0xFF, sa), body.ljust(8, b"\xff"))]
+    packets = -(-len(body) // 7)
+    out = [(t, j(7, 0xEC00, 0xFF, sa), bytes([32, len(body), 0, packets, 0xFF]) + pgn.to_bytes(3, "little"))]
+    for seq in range(packets):
+        chunk = body[seq * 7:seq * 7 + 7].ljust(7, b"\xff")
+        out.append((t + 50_000 * (seq + 1), j(7, 0xEB00, 0xFF, sa), bytes([seq + 1]) + chunk))
+    return out
+t0 = 1_700_004_000_000_000
+ev = []
+ev.append((0, j(6, 0xEE00, 0xFF, 0x00), struct.pack("<Q", 0x8000_2100_0420_0001)))
+ev.append((4_000, j(6, 0xEE00, 0xFF, 0x03), struct.pack("<Q", 0x8000_2300_0420_0002)))
+ev.append((8_000, j(6, 0xEE00, 0xFF, 0x0B), struct.pack("<Q", 0x8000_2900_0420_0003)))
+for i in range(100):
+    ev.append((20_000 + i * 100_000, j(3, 0xF004, 0, 0x00), struct.pack("<BBBHBBB", 0xF0, 0x7D, 0x80 + i % 4, (800 + i) * 8, 0, 0x0F, 0xFF)))
+oil_low, coolant_high = dtc(100, 1, 3), dtc(110, 0, 1)
+for s in range(10):
+    t = s * 1_000_000
+    if s < 2:
+        engine = (0x00, 0xFF, [])
+    elif s < 4:
+        engine = (0x04, 0xFF, [oil_low])
+    elif s < 7:
+        engine = (0x14, 0xFF, [oil_low, coolant_high])
+    else:
+        # The amber lamp flashes fast once the engine is only hot.
+        engine = (0x04, 0xF7, [coolant_high])
+    ev += report(t + 200_000, 0xFECA, 0x00, *engine)
+    ev += report(t + 400_000, 0xFECA, 0x0B, 0x01, 0xFF, [dtc(520_200, 31, 12)])
+    ev += report(t + 600_000, 0xFECA, 0x03, 0x00, 0xFF, [])
+# A service tool asks everyone for DM2; the engine answers with what was active before.
+ev.append((8_450_000, j(6, 0xEA00, 0xFF, 0xF9), bytes([0xCB, 0xFE, 0x00])))
+ev += report(8_500_000, 0xFECB, 0x00, 0x04, 0xF7, [oil_low, dtc(190, 2, 1)])
+ev.sort(key=lambda e: e[0])
+open("dtc.log", "w").write("\n".join(fmt(t0 + t, "can0", ident, data, True) for t, ident, data in ev) + "\n")
+
+# What some of those codes mean, as a table to import (made-up wording, not SAE text).
+open("dtc_codes.csv", "w").write("""\
+spn,fmi,spn_name,name,description
+100,,Engine oil pressure,,
+100,1,,Oil pressure critically low,"Seen with the sender unplugged.
+The red lamp follows a few seconds later."
+110,,Engine coolant temperature,,
+520200,31,,Trailer brake warning,
+""")
 print(f"idle.log: {len(idle)} frames, brake.log: {len(brake)} frames")

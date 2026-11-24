@@ -23,8 +23,8 @@ fn has_row(screen: &str, id: &str) -> bool {
 fn j1939() -> Harness {
     let mut h = Harness::with(130, 40, &["j1939.log"]);
     h.command("protocol j1939");
-    // With the Inspector, which is hidden until asked for.
-    h.keys("end i");
+    // With the Inspector, which is hidden until asked for; Esc gives the keys back to the table.
+    h.keys("end i esc");
     h
 }
 
@@ -127,9 +127,10 @@ fn trace_collapses_transport_sessions() {
     let hidden = (4 - 1) + (5 - 1);
     assert_eq!(h.app.slots[0].trace.len(&cap), cap.frames.len() - hidden);
     h.command("filter pgn:0xFECA | pgn:0xD300");
-    // The Inspector shows the whole reassembled payload of the row under the cursor.
+    // The Inspector shows the whole reassembled payload of the row under the cursor. Until the cursor
+    // is moved the selected message is another one, so it says whose payload that is.
     let s = h.screen();
-    assert!(s.contains("Reassembled at 1.030000 · 9 bytes") && s.contains("000: A1 A2 A3 A4 A5 A6 A7 A8 A9"), "{s}");
+    assert!(s.contains("Reassembled 0x1CD30021 at 1.030000") && s.contains("000: A1 A2 A3 A4 A5 A6 A7 A8 A9"), "{s}");
     h.keys("up");
     let s = h.screen();
     assert!(s.contains("Reassembled at 0.680000 · 17 bytes") && s.contains("00A: 0B 0C 0D 0E 0F 10 11"), "{s}");

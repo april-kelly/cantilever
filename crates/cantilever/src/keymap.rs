@@ -51,6 +51,7 @@ actions! {
     ViewPlayback => "view-playback", "Switch to the Playback view";
     ViewCompare => "view-compare", "Switch to the Compare view";
     ViewSignals => "view-signals", "Switch to the Signals view";
+    ViewDtc => "view-dtc", "Switch to the DTC view: J1939 trouble codes";
     FocusNext => "focus-next", "Focus the next pane";
     FocusPrev => "focus-prev", "Focus the previous pane";
     Open => "open", "Open captures or a project, or import a DBC";
@@ -111,6 +112,12 @@ actions! {
     SignalUnit => "signal-unit", "Set the unit";
     SignalRename => "signal-rename", "Name the signal";
     SignalExport => "signal-export", "Toggle whether the signal is exported";
+    DtcEdit => "dtc-edit", "Edit the name and the description of the trouble code";
+    DtcAdd => "dtc-add", "Add a trouble code, or the name of an SPN, by hand";
+    DtcDelete => "dtc-delete", "Delete what is defined for the trouble code";
+    DtcImport => "dtc-import", "Import trouble codes and SPN names from a CSV file";
+    DtcExport => "dtc-export", "Write the trouble codes to a CSV file";
+    DtcScope => "dtc-scope", "Show or hide the codes that are defined but not reported";
     GraphType => "graph", "Next graph: line, histogram, waterfall";
     ZoomIn => "zoom-in", "Zoom the time axis in around the playhead";
     ZoomOut => "zoom-out", "Zoom the time axis out";
@@ -174,6 +181,41 @@ impl Action {
                 | ToggleInspector
         )
     }
+
+    /// Whether the action is done to the selected message, or goes to look
+    /// at it closely. Whoever does that has chosen the message, also when
+    /// the cursor was on it from the start.
+    pub fn uses_selection(self) -> bool {
+        use Action::*;
+        matches!(
+            self,
+            Activate
+                | ToggleInspector
+                | Tag
+                | Rename
+                | Describe
+                | SignalEditor
+                | BitInspector
+                | SetTransmitter
+                | ToggleMark
+                | ApplyToPgn
+                | ViewSignals
+                | StepKeyBack
+                | StepKeyFwd
+        )
+    }
+
+    /// Whether the action has nothing to work on in the view whose keys are
+    /// those of `context`: what is done to a message, where the view shows
+    /// captures or trouble codes. (A trouble code can be named, described
+    /// and searched for, so those keys mean that there.)
+    pub fn has_no_target_in(self, context: Context) -> bool {
+        match context {
+            Context::Capture => self.needs_message(),
+            Context::Dtc => self.needs_message() && !matches!(self, Action::Rename | Action::Describe | Action::Filter),
+            _ => false,
+        }
+    }
 }
 
 /// Where a binding applies.
@@ -184,6 +226,7 @@ pub enum Context {
     Playback,
     Compare,
     Signals,
+    Dtc,
 }
 
 impl Context {
@@ -194,6 +237,7 @@ impl Context {
             Context::Playback => "playback",
             Context::Compare => "compare",
             Context::Signals => "signals",
+            Context::Dtc => "dtc",
         }
     }
 
@@ -204,6 +248,7 @@ impl Context {
             "playback" => Some(Context::Playback),
             "compare" => Some(Context::Compare),
             "signals" => Some(Context::Signals),
+            "dtc" => Some(Context::Dtc),
             _ => None,
         }
     }
@@ -349,6 +394,7 @@ const DEFAULTS: &[(Context, &str, Action)] = {
         (Global, "1", ViewPlayback),
         (Global, "2", ViewCompare),
         (Global, "3", ViewSignals),
+        (Global, "4", ViewDtc),
         (Global, "tab", FocusNext),
         (Global, "backtab", FocusPrev),
         (Global, "o", Open),
@@ -480,6 +526,30 @@ const DEFAULTS: &[(Context, &str, Action)] = {
         (Signals, "backspace", Stop),
         (Signals, "}", NextCapture),
         (Signals, "{", PrevCapture),
+        // DTC: n, d, / and Enter do to a trouble code what they do to a message elsewhere.
+        (Dtc, "e", DtcEdit),
+        (Dtc, "a", DtcAdd),
+        (Dtc, "x", DtcDelete),
+        (Dtc, "delete", DtcDelete),
+        (Dtc, "I", DtcImport),
+        (Dtc, "w", DtcExport),
+        (Dtc, "y", CopyCsv),
+        (Dtc, "v", DtcScope),
+        (Dtc, "s", CycleSort),
+        (Dtc, "r", ReverseSort),
+        (Dtc, "p", JumpToPlayback),
+        (Dtc, "<", StepKeyBack),
+        (Dtc, ">", StepKeyFwd),
+        (Dtc, "left", SeekBack),
+        (Dtc, "right", SeekFwd),
+        (Dtc, "shift-left", SeekBackBig),
+        (Dtc, "shift-right", SeekFwdBig),
+        (Dtc, "backspace", Stop),
+        (Dtc, "home", Top),
+        (Dtc, "end", Bottom),
+        (Dtc, "}", NextCapture),
+        (Dtc, "{", PrevCapture),
+        (Dtc, "c", CycleMode),
     ]
 };
 
@@ -508,7 +578,7 @@ impl Keymap {
         let mut keymap = Keymap::default();
         for (ctx, key, action) in overrides {
             let context = Context::from_name(ctx).ok_or_else(|| {
-                format!("unknown key context `{ctx}` (expected global, capture, playback, compare or signals)")
+                format!("unknown key context `{ctx}` (expected global, capture, playback, compare, signals or dtc)")
             })?;
             let chord = Chord::parse(key)?;
             if action == "none" {
@@ -629,8 +699,9 @@ mod tests {
         assert_eq!(km.lookup(Context::Compare, key("3")), Some(Action::ViewSignals));
         assert_eq!(keys(Context::Playback, Action::StepFwd), ".");
         // 0 is the Capture view from everywhere, so stopping has a key of its own.
-        for ctx in [Context::Capture, Context::Playback, Context::Compare, Context::Signals] {
+        for ctx in [Context::Capture, Context::Playback, Context::Compare, Context::Signals, Context::Dtc] {
             assert_eq!(km.lookup(ctx, key("0")), Some(Action::ViewCapture), "{ctx:?}");
+            assert_eq!(km.lookup(ctx, key("4")), Some(Action::ViewDtc), "{ctx:?}");
         }
         assert_eq!(km.lookup(Context::Playback, key("backspace")), Some(Action::Stop));
         assert_eq!(km.lookup(Context::Signals, key("backspace")), Some(Action::Stop));
@@ -642,6 +713,17 @@ mod tests {
         assert_eq!(km.lookup(Context::Capture, key("o")), Some(Action::Open));
         assert_eq!(km.lookup(Context::Capture, key("c")), km.lookup(Context::Playback, key("c")));
         assert_eq!(Context::from_name("capture"), Some(Context::Capture));
+        // The DTC view: the keys that name, describe and search a message do that to a trouble code there.
+        for (k, action) in [("n", Action::Rename), ("d", Action::Describe), ("/", Action::Filter)] {
+            assert_eq!(km.lookup(Context::Dtc, key(k)), Some(action));
+            assert!(!action.has_no_target_in(Context::Dtc) && action.has_no_target_in(Context::Capture), "{k}");
+        }
+        assert!(Action::Tag.has_no_target_in(Context::Dtc) && Action::BitInspector.has_no_target_in(Context::Dtc));
+        assert!(!Action::Tag.has_no_target_in(Context::Playback) && !Action::Open.has_no_target_in(Context::Dtc));
+        assert_eq!(km.lookup(Context::Dtc, key("x")), Some(Action::DtcDelete));
+        assert_eq!(km.lookup(Context::Dtc, key("space")), Some(Action::TogglePlay));
+        assert_eq!(km.lookup(Context::Dtc, key(">")), km.lookup(Context::Playback, key(">")));
+        assert_eq!(Context::from_name("dtc"), Some(Context::Dtc));
     }
 
     #[test]
