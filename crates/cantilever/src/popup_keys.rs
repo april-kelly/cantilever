@@ -18,7 +18,7 @@ use crate::actions::validate_tag;
 use crate::app::{App, SlotState};
 use crate::popup::{
     Bits, ColourTarget, Confirm, ConfirmAction, FieldValue, Form, FormKind, Info, LineKind, Mark, Merge, PickItem,
-    Picker, PickerKind, Popup, Prompt, PromptKind, TextEdit, TextTarget,
+    Picker, PickerKind, Popup, Prompt, PromptKind, SecretPrompt, TextEdit, TextTarget,
 };
 use crate::util::{absolute_clean, complete_path, expand_home, parse_bitrate, parse_offset};
 
@@ -43,6 +43,7 @@ impl App {
             Popup::Form(p) => self.form_key(p, key),
             Popup::Bits(p) => self.bits_key(p, key),
             Popup::Merge(p) => self.merge_key(p, key),
+            Popup::Secret(p) => self.secret_key(p, key),
         };
         if after == After::Keep {
             // Dialogs opened by the handler stay on top of this one.
@@ -71,6 +72,12 @@ impl App {
                 {
                     t.insert_str(text);
                 }
+            }
+            Some(Popup::Secret(p)) => {
+                for c in text.chars().filter(|c| !c.is_control()) {
+                    p.input.push(c);
+                }
+                p.error = None;
             }
             Some(_) => {}
             None => return false,
@@ -593,6 +600,10 @@ impl App {
                 self.dispatch(crate::keymap::Action::Open);
                 After::Keep
             }
+            (KeyCode::Char('l'), _) => {
+                self.live_key();
+                After::Keep
+            }
             (KeyCode::Enter, Some(slot)) => {
                 if self.slots[slot].is_ready() {
                     self.current = slot;
@@ -781,6 +792,20 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let n = f.fields.len();
+        if let FormKind::Live(setup) = &f.kind {
+            // While the interface is being set up there is nothing to edit, only to give up on.
+            if setup.busy.is_some() {
+                if key.code == KeyCode::Esc {
+                    self.cancel_live_setup(f);
+                }
+                return After::Keep;
+            }
+            if (ctrl && key.code == KeyCode::Char('r')) || key.code == KeyCode::F(5) {
+                self.rescan_live(f);
+                return After::Keep;
+            }
+        }
+        let interface = f.choice("iface");
         match key.code {
             KeyCode::Esc => return After::Close,
             KeyCode::Enter => return self.form_accept(f),
@@ -838,22 +863,77 @@ impl App {
                 toggle_order(f);
             }
         }
+        if matches!(f.kind, FormKind::Live(_)) && f.choice("iface") != interface {
+            // Another interface: show how that one is set.
+            f.error = None;
+            self.fill_live_form(f, f.choice("iface"));
+        }
         After::Keep
     }
 
     fn form_accept(&mut self, f: &mut Form) -> After {
-        let result = match f.kind.clone() {
-            FormKind::Signal { key, index } => self.accept_signal(f, key, index),
-            FormKind::Capture { uid } => self.accept_capture(f, uid),
-            FormKind::Export => self.accept_export(f),
+        let close = |()| true;
+        let result = match &f.kind {
+            FormKind::Signal { key, index } => {
+                let (key, index) = (*key, *index);
+                self.accept_signal(f, key, index).map(close)
+            }
+            FormKind::Capture { uid } => {
+                let uid = *uid;
+                self.accept_capture(f, uid).map(close)
+            }
+            FormKind::Export => self.accept_export(f).map(close),
+            FormKind::Live(_) => self.accept_live(f),
         };
         match result {
-            Ok(()) => After::Close,
+            Ok(true) => After::Close,
+            Ok(false) => After::Keep,
             Err(e) => {
                 f.error = Some(e);
                 After::Keep
             }
         }
+    }
+
+    // ---------------------------------------------------------------- secret
+
+    fn secret_key(&mut self, p: &mut SecretPrompt, key: KeyEvent) -> After {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Esc => {
+                // What was typed is wiped with the dialog.
+                self.sudo_declined(p.ticket);
+                return After::Close;
+            }
+            KeyCode::Enter if p.input.is_empty() => p.error = Some("Nothing was typed. Esc gives up.".into()),
+            KeyCode::Enter => {
+                // The dialog keeps nothing: what was typed goes on to sudo and is wiped there.
+                let answer = std::mem::take(&mut p.input);
+                p.error = None;
+                if p.asked {
+                    // This dialog is out of the list while it handles a key: its own state is set here.
+                    p.asked = false;
+                    p.sent = self
+                        .live_job
+                        .as_ref()
+                        .is_some_and(|job| job.ticket == p.ticket && job.answers.send(answer).is_ok());
+                } else {
+                    p.ready = Some(answer);
+                }
+            }
+            KeyCode::Backspace => p.input.pop(),
+            KeyCode::Char('u') if ctrl => p.input.clear(),
+            KeyCode::Char(c) if !ctrl && !alt => {
+                if p.input.push(c) {
+                    p.error = None;
+                } else {
+                    p.error = Some("That is as long as it can be.".into());
+                }
+            }
+            _ => {}
+        }
+        After::Keep
     }
 
     fn accept_signal(&mut self, f: &mut Form, key: MessageKey, index: Option<usize>) -> Result<(), String> {

@@ -252,15 +252,27 @@ fn cursor_navigation_and_focus() {
     assert_eq!(h.app.sel_key.unwrap().id, 0x18FEF100, "stays on the last row");
     h.keys("pageup");
     assert_eq!(h.app.sel_key, Some(ENGINE));
-    // Enter opens the Inspector on the selection; Tab cycles panes; Esc returns.
+    // The Inspector is hidden until asked for. Enter shows it for the
+    // selection for as long as it has the focus; Esc returns.
+    assert!(!h.app.inspector.visible && !h.screen().contains("Inspector"));
     h.keys("enter");
     assert_eq!(h.app.focus, Focus::Inspector);
+    assert!(h.screen().contains("Inspector"));
     h.keys("esc");
     assert_eq!(h.app.focus, Focus::Main(0));
+    assert!(!h.app.inspector.visible && !h.screen().contains("Inspector"));
+    // Tab has only the table to go to...
+    h.keys("tab");
+    assert_eq!(h.app.focus, Focus::Main(0));
+    // ...until i keeps the Inspector open: then Tab cycles the panes.
+    h.keys("i");
+    assert!(h.app.inspector.visible && h.screen().contains("Inspector"));
     h.keys("tab");
     assert_eq!(h.app.focus, Focus::Inspector);
     h.keys("tab");
     assert_eq!(h.app.focus, Focus::Main(0));
+    h.keys("enter esc");
+    assert!(h.screen().contains("Inspector"), "open stays open");
     h.keys("i tab");
     assert!(!h.app.inspector.visible);
     assert_eq!(h.app.focus, Focus::Main(0));

@@ -246,92 +246,101 @@ pub fn frame_bus_bits(frame: &Frame, payload: &[u8]) -> u32 {
     nbits + stuff_bits(bits, nbits) + 28
 }
 
+/// What the statistics of one key have to remember between frames, besides
+/// the statistics themselves: enough to take in the next frame without
+/// looking at the earlier ones again.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StatsAccum {
+    /// Hashes of the payloads seen so far.
+    seen: HashSet<u64, BuildHasherDefault<KeyHasher>>,
+    /// Periods taken in, with their running mean and sum of squared
+    /// deviations from it (Welford).
+    periods: u64,
+    mean: f64,
+    m2: f64,
+    /// Interfaces seen, one bit each.
+    ifaces: [u64; 4],
+}
+
+impl StatsAccum {
+    /// Take in the next frame of the key, in time order. `data` is its
+    /// payload and `prev` the payload of the key's previous data frame.
+    /// `stats` is complete again afterwards.
+    pub(crate) fn push(&mut self, s: &mut MessageStats, f: &Frame, data: &[u8], prev: Option<&[u8]>) {
+        let (word, bit) = ((f.iface / 64) as usize, 1u64 << (f.iface % 64));
+        if self.ifaces[word] & bit == 0 {
+            self.ifaces[word] |= bit;
+            let at = s.ifaces.partition_point(|&i| i < f.iface);
+            s.ifaces.insert(at, f.iface);
+        }
+        if s.count == 0 {
+            s.first_ts = f.ts_us;
+        } else {
+            let d = f.ts_us - s.last_ts;
+            s.period_min_us = if self.periods == 0 { d } else { s.period_min_us.min(d) };
+            s.period_max_us = s.period_max_us.max(d);
+            self.periods += 1;
+            let x = d as f64;
+            let delta = x - self.mean;
+            self.mean += delta / self.periods as f64;
+            self.m2 += delta * (x - self.mean);
+            s.period_mean_us = self.mean;
+            s.period_stddev_us = (self.m2 / self.periods as f64).sqrt();
+        }
+        s.last_ts = f.ts_us;
+        s.count += 1;
+        s.bus_bits += frame_bus_bits(f, data) as u64;
+        if f.kind != FrameKind::Data {
+            s.rtr_count += 1;
+            return;
+        }
+        s.dlcs.insert(f.len);
+        if f.len > s.max_len {
+            s.max_len = f.len;
+            // Bits of bytes no frame had before cannot have flipped yet.
+            s.bit_flip_counts.resize(f.len as usize * 8, 0);
+        }
+        self.seen.insert(hash_payload(f.len, data));
+        s.unique_payloads = self.seen.len() as u64;
+        let Some(prev) = prev else { return };
+        let common = prev.len().min(data.len());
+        let mut byte = 0;
+        while byte < common {
+            let take = (common - byte).min(8);
+            let mut a = [0u8; 8];
+            let mut b = [0u8; 8];
+            a[..take].copy_from_slice(&prev[byte..byte + take]);
+            b[..take].copy_from_slice(&data[byte..byte + take]);
+            let mut x = u64::from_le_bytes(a) ^ u64::from_le_bytes(b);
+            if x != 0 {
+                s.changing_bits.0[byte / 8] |= x;
+                while x != 0 {
+                    let t = x.trailing_zeros() as usize;
+                    s.bit_flip_counts[byte * 8 + t] += 1;
+                    x &= x - 1;
+                }
+            }
+            byte += 8;
+        }
+    }
+}
+
 /// Compute statistics for the frames of one key.
 ///
 /// `indices` are positions in `frames`, in time order.
 pub fn compute_stats(frames: &[Frame], payload: &[u8], indices: &[u32]) -> MessageStats {
     let mut s = MessageStats::default();
-    if indices.is_empty() {
-        return s;
-    }
-    let first = &frames[indices[0] as usize];
-    s.first_ts = first.ts_us;
-    s.last_ts = frames[*indices.last().unwrap() as usize].ts_us;
-    s.count = indices.len() as u64;
-
-    let mut seen: HashSet<u64, BuildHasherDefault<KeyHasher>> = HashSet::default();
-    let mut flips = vec![0u32; CANFD_MAX_DLEN * 8];
-    let mut changing = BitMask::EMPTY;
-    let mut prev_data: Option<&[u8]> = None;
-    let mut prev_ts = first.ts_us;
-    let mut ifaces = [0u64; 4];
-
-    // Period statistics (Welford).
-    let mut n_periods = 0u64;
-    let mut mean = 0.0f64;
-    let mut m2 = 0.0f64;
-    let mut pmin = u64::MAX;
-    let mut pmax = 0u64;
-
-    for (k, &idx) in indices.iter().enumerate() {
+    let mut accum = StatsAccum::default();
+    let mut prev: Option<&[u8]> = None;
+    for &idx in indices {
         let f = &frames[idx as usize];
-        ifaces[(f.iface / 64) as usize] |= 1 << (f.iface % 64);
-        if k > 0 {
-            let d = f.ts_us - prev_ts;
-            n_periods += 1;
-            let x = d as f64;
-            let delta = x - mean;
-            mean += delta / n_periods as f64;
-            m2 += delta * (x - mean);
-            pmin = pmin.min(d);
-            pmax = pmax.max(d);
-        }
-        prev_ts = f.ts_us;
         let off = f.data_off as usize;
         let data = &payload[off..off + f.payload_len()];
-        s.bus_bits += frame_bus_bits(f, data) as u64;
-        if f.kind != FrameKind::Data {
-            s.rtr_count += 1;
-            continue;
+        accum.push(&mut s, f, data, prev);
+        if f.kind == FrameKind::Data {
+            prev = Some(data);
         }
-        s.dlcs.insert(f.len);
-        s.max_len = s.max_len.max(f.len);
-        seen.insert(hash_payload(f.len, data));
-        if let Some(prev) = prev_data {
-            let common = prev.len().min(data.len());
-            let mut byte = 0;
-            while byte < common {
-                let take = (common - byte).min(8);
-                let mut a = [0u8; 8];
-                let mut b = [0u8; 8];
-                a[..take].copy_from_slice(&prev[byte..byte + take]);
-                b[..take].copy_from_slice(&data[byte..byte + take]);
-                let mut x = u64::from_le_bytes(a) ^ u64::from_le_bytes(b);
-                if x != 0 {
-                    changing.0[byte / 8] |= x;
-                    while x != 0 {
-                        let t = x.trailing_zeros() as usize;
-                        flips[byte * 8 + t] += 1;
-                        x &= x - 1;
-                    }
-                }
-                byte += 8;
-            }
-        }
-        prev_data = Some(data);
     }
-
-    if n_periods > 0 {
-        s.period_mean_us = mean;
-        s.period_stddev_us = (m2 / n_periods as f64).sqrt();
-        s.period_min_us = pmin;
-        s.period_max_us = pmax;
-    }
-    s.unique_payloads = seen.len() as u64;
-    s.changing_bits = changing;
-    flips.truncate(s.max_len as usize * 8);
-    s.bit_flip_counts = flips;
-    s.ifaces = (0..=255u8).filter(|i| ifaces[(i / 64) as usize] >> (i % 64) & 1 != 0).collect();
     s
 }
 

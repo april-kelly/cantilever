@@ -1,0 +1,34 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  1 Playback   2 Compare   3 Signals                       ● LIVE vcan0  project: bench*
+ ● vcan0        REF LIVE 00:02.990  480 frames  3 IDs  load ?  errors 0  only here: 0  vcan0.log
+ in all: 3 · in some: 0 · showing 3/3 · All · sort: diff score · by ID   filter: (none)
+┏ Compare ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃                                        ● vcan0 (ref) LIVE                                        ┃
+┃  ID       Name                       I  Count    Hz  ΔHz% Jitter DLC Uniq Bits      Diff         ┃
+┃  0C9      ?                          ●    300   100   ref    0µs   4  150 ·█·▃         0         ┃
+┃  1A0      ?                          ●    150  50.0   ref    0µs   4  150 ▁▇·█         0         ┃
+┃  18FEF100 ?                          ●     30  10.0   ref    0µs   8    1 ········     0         ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┃                                                                                                  ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ Enter diff  F preset  s sort  R reference  p playback  y copy CSV  t tag  / filter  ? help

@@ -14,8 +14,9 @@ use ratatui::style::Modifier;
 use ratatui::widgets::Widget;
 
 use super::inspector::layout_text;
-use super::{BARS, block, paint, put, put_right};
+use super::{BARS, block, capture_label, paint, put, put_right};
 use crate::app::App;
+use crate::keymap::{Action, Context};
 use crate::signals::{GraphKind, LaneData, LaneSource, SigRow, payload_at};
 use crate::util::{fmt_count, fmt_rate, fmt_time, id_and_name};
 
@@ -181,9 +182,42 @@ pub fn bars(hist: &Histogram, width: usize, height: usize) -> (Vec<String>, usiz
     (rows, pitch)
 }
 
+/// The row the view begins with, as Playback does: whose frames these are.
+fn draw_header(frame: &mut Frame, app: &App, area: Rect, slot: Option<usize>) {
+    let theme = app.theme;
+    let buf = frame.buffer_mut();
+    let room = |x: u16| area.right().saturating_sub(x);
+    let mut x = put(buf, area.x + 1, area.y, area.width, "Capture: ", theme.dim());
+    let Some(slot) = slot else {
+        let none = if app.ready_slots().is_empty() { "(none)" } else { "(none has this message)" };
+        put(buf, x, area.y, room(x), none, theme.dim());
+        return;
+    };
+    x = capture_label(buf, app, x, area.y, room(x), slot, theme.title());
+    // Which of the captures that have the message this is, and how to see the others.
+    let Some(key) = app.sel_key else { return };
+    let having: Vec<usize> =
+        app.ready_slots().into_iter().filter(|&s| app.capture(s).is_some_and(|c| c.contains(key))).collect();
+    if having.len() > 1
+        && let Some(at) = having.iter().position(|&s| s == slot)
+    {
+        let key = |action| app.keymap.hint(Context::Signals, action).unwrap_or_default();
+        let (prev, next) = (key(Action::PrevCapture), key(Action::NextCapture));
+        let text = format!("▾ {} of {} with this message ({prev} {next} switch)", at + 1, having.len());
+        put(buf, x + 1, area.y, room(x + 1), &text, theme.dim());
+    }
+}
+
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     app.sync_signals();
     let theme = app.theme;
+    let [header, area] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    // Without a message there is nothing plotted; the capture on display elsewhere is the one in use.
+    let in_use = match app.sel_key {
+        Some(_) => app.signals_slot(),
+        None => Some(app.current).filter(|&s| app.capture(s).is_some()),
+    };
+    draw_header(frame, app, header, in_use);
     let Some(key) = app.sel_key else {
         let b = block(" Signals ".into(), true, &theme);
         let inner = b.inner(area);
@@ -217,7 +251,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         at_playhead: at.is_some(),
         payload: at.or_else(first),
     };
-    let transport = if area.height >= 18 { 3 } else { 0 };
+    let transport = if area.height >= 17 { 3 } else { 0 };
     let [ribbon, lanes, bar] =
         Layout::vertical([Constraint::Length(5), Constraint::Min(3), Constraint::Length(transport)]).areas(area);
     draw_payload(frame, app, ribbon, &shown);
@@ -681,28 +715,27 @@ fn draw_lanes(frame: &mut Frame, app: &mut App, area: Rect, shown: &Shown) {
         }
     }
 
-    // On the frame: whose frames these are and what stretch of them, as far as the title leaves room.
-    let label = format!(" {} ", app.label(slot));
-    let mut span_of_time = String::new();
-    if kind.over_time() || app.signals.zoom > 0 {
-        span_of_time = format!("· {} – {} ", fmt_time(window.0), fmt_time(window.1));
-    }
-    let mut rest = String::new();
+    // On the frame: what stretch of the capture this is, as far as the title leaves room.
+    let mut parts = Vec::new();
     if app.signals.zoom > 0 {
-        rest.push_str(&format!("· x{} ", 1u32 << app.signals.zoom));
+        parts.push(format!("x{}", 1u32 << app.signals.zoom));
     }
     if shown.rows.len() > visible {
-        rest.push_str(&format!("· rows {}-{} of {} ", scroll + 1, scroll + visible, shown.rows.len()));
+        parts.push(format!("rows {}-{} of {}", scroll + 1, scroll + visible, shown.rows.len()));
+    }
+    let mut with_span = parts.clone();
+    if kind.over_time() || app.signals.zoom > 0 {
+        with_span.insert(0, format!("{} – {}", fmt_time(window.0), fmt_time(window.1)));
     }
     let room = area.width.saturating_sub(title_width + 4) as usize;
-    let fitting = [format!("{label}{span_of_time}{rest}"), format!("{label}{rest}"), label]
+    let fitting = [with_span, parts]
         .into_iter()
-        .find(|text| text.chars().count() + 2 <= room);
+        .filter(|parts| !parts.is_empty())
+        .map(|parts| format!(" {} ", parts.join(" · ")))
+        .find(|text| text.chars().count() <= room);
     if let Some(text) = fitting {
-        let w = text.chars().count() as u16 + 2;
-        let x = area.right() - 1 - w;
-        let x = put(buf, x, area.y, 2, " ●", theme.fg(app.colour(slot)));
-        put(buf, x, area.y, w - 2, &text, theme.dim());
+        let w = text.chars().count() as u16;
+        put(buf, area.right() - 1 - w, area.y, w, &text, theme.dim());
     }
 }
 

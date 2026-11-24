@@ -3,18 +3,18 @@ source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
  cantilever  1 Playback   2 Compare   3 Signals                                   project: untitled
- Capture: (none)   filter: (none)                          sort: ID ┌ Inspector ───────────────────┐
-┏ Messages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│ Select a message to see and  │
-┃                                                                  ┃│ edit what is known about it. │
-┃  No capture open.                                                ┃│                              │
-┃ ┏ Open capture, project or DBC ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ │
-┃ ┃                                                                                              ┃ │
-┃ ┃ candump logs (.gz/.zst too) open as captures, a .toml as the project; a .dbc is imported.    ┃ │
-┃ ┃ Separate files with spaces. Tab completes. Relative paths start at the working directory.    ┃ │
-┃ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ │
-┃                                                                  ┃│                              │
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│                              │
-┌ Transport ───────────────────────────────────────────────────────┐│                              │
-│ ■ STOPPED x1    00:00.000 / 00:00.000  ●──────────────────────── ││                              │
-└──────────────────────────────────────────────────────────────────┘└──────────────────────────────┘
+ Capture: (none)   filter: (none)                                                          sort: ID
+┏ Messages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃                                                                                                  ┃
+┃  No capture open.                                                                                ┃
+┃ ┏ Open capture, project or DBC ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ ┃
+┃ ┃                                                                                              ┃ ┃
+┃ ┃ candump logs (.gz/.zst too) open as captures, a .toml as the project; a .dbc is imported.    ┃ ┃
+┃ ┃ Separate files with spaces. Tab completes. Relative paths start at the working directory.    ┃ ┃
+┃ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ ┃
+┃                                                                                                  ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ Transport ───────────────────────────────────────────────────────────────────────────────────────┐
+│ ■ STOPPED x1    00:00.000 / 00:00.000  ●──────────────────────────────────────────────────────── │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
  Space play/pause  ] faster  → seek  . step  v trace  t tag  n name  d describe  B bits  / filter

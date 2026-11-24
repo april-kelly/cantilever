@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/cantilever-core", "crates/cantilever-dbc", "crates/cantilever"]
+members = ["crates/cantilever-core", "crates/cantilever-dbc", "crates/cantilever-socketcan", "crates/cantilever"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,9 +11,13 @@ publish = false
 [workspace.dependencies]
 cantilever-core = { path = "crates/cantilever-core" }
 cantilever-dbc = { path = "crates/cantilever-dbc" }
+cantilever-socketcan = { path = "crates/cantilever-socketcan" }
 
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "1"
+libc = "0.2"
+zeroize = "1"
 rayon = "1"
 memchr = "2"
 flate2 = "1"

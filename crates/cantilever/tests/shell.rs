@@ -186,9 +186,10 @@ fn help_lists_keys_and_commands() {
     assert!(s.contains("Help") && s.contains("Playback view") && s.contains("Stop and rewind"), "{s}");
     assert!(s.contains("Shift-→") && s.contains("Step one frame forward"), "{s}");
     // Further down: keys that work everywhere.
-    h.keys("pagedown pagedown");
+    h.keys("pagedown pagedown down");
     let s = h.screen();
     assert!(s.contains("Space") && s.contains("Play or pause"), "{s}");
+    assert!(s.contains("Capture live from a CAN interface"), "{s}");
     // Scroll to the end: commands and filter syntax.
     h.keys("end");
     let s = h.screen();
@@ -276,6 +277,10 @@ fn mouse_selects_scrolls_and_seeks() {
     assert_eq!(h.app.sel_key, Some(MessageKey::standard(0x4B0)), "second row of the diff-sorted table");
     let (playback_tab, _) = h.app.layout.tabs[0];
     mouse(&mut h, MouseEventKind::Down(MouseButton::Left), playback_tab.x + 2, playback_tab.y);
+    h.screen();
+    // The Inspector is not there to be clicked until it is shown.
+    assert_eq!(h.app.layout.inspector.width, 0);
+    h.keys("i");
     h.screen();
     let insp = h.app.layout.inspector;
     mouse(&mut h, MouseEventKind::Down(MouseButton::Left), insp.x + 3, insp.y + 3);

@@ -9,6 +9,7 @@ pub mod cli;
 pub mod config;
 pub mod input;
 pub mod keymap;
+pub mod live;
 pub mod popup;
 pub mod popup_keys;
 pub mod rows;
@@ -51,6 +52,10 @@ fn copy_to_clipboard(text: &str) -> io::Result<()> {
 pub fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
     let mut last = Instant::now();
     loop {
+        if std::mem::take(&mut app.repaint) {
+            // Start from an empty screen, so that all of it is drawn and not only what changed.
+            terminal.clear()?;
+        }
         terminal.draw(|frame| ui::draw(frame, app))?;
         if let Some(text) = app.clipboard.take() {
             let _ = copy_to_clipboard(&text);

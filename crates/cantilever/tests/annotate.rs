@@ -14,6 +14,8 @@ const STATIC: MessageKey = MessageKey::standard(0x3E8);
 fn brake_capture() -> Harness {
     let mut h = Harness::with(120, 40, &["brake.log", "idle.log"]);
     h.app.sel_key = Some(BRAKE);
+    // The Inspector is where annotations are read back; it is hidden until asked for.
+    h.keys("i");
     h
 }
 

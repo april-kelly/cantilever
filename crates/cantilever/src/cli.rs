@@ -67,6 +67,11 @@ pub struct Cli {
     #[arg(long, value_name = "EXPR")]
     filter: Option<String>,
 
+    /// Capture live: start with the dialog that sets up a CAN interface
+    /// (this one, if one is named) and records from it
+    #[arg(long, value_name = "INTERFACE", num_args = 0..=1, default_missing_value = "")]
+    live: Option<String>,
+
     #[command(flatten)]
     common: Common,
 }
@@ -486,6 +491,10 @@ fn session(cli: &Cli) -> Result<App, String> {
         app.dirty = false;
     }
     app.status = None;
+    // Under the question about an autosave, if there is one: that is answered first.
+    if let Some(interface) = &cli.live {
+        app.open_live(Some(interface.as_str()).filter(|name| !name.is_empty()));
+    }
     app.offer_recovery();
     // Importing is an edit (and one undo step per file). It comes last: the
     // merge waits for the answer about the autosave, which may replace the project.
@@ -509,6 +518,13 @@ fn run_tui(cli: &Cli) -> Result<ExitCode, String> {
     }
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
+    // A capture that is still being recorded ends here: its file is complete before we leave.
+    if !app.live_slots().is_empty() {
+        app.stop_all_live();
+        if let Some(status) = &app.status {
+            eprintln!("cantilever: {}", status.text);
+        }
+    }
     // Files still being written when the user quit are completed, not abandoned.
     if app.is_writing() {
         eprintln!("cantilever: finishing a file export…");
@@ -563,7 +579,11 @@ mod tests {
         assert!(Cli::try_parse_from(["cantilever", "compare", "only-one.log"]).is_err());
         assert!(Cli::try_parse_from(["cantilever", "export"]).is_err());
         let cli = Cli::try_parse_from(["cantilever", "a.log", "car.dbc", "--dbc", "x.txt", "--dbc", "y"]).unwrap();
-        assert_eq!((cli.files.len(), cli.dbc.len()), (2, 2));
+        assert_eq!((cli.files.len(), cli.dbc.len(), &cli.live), (2, 2, &None));
+        let cli = Cli::try_parse_from(["cantilever", "--live", "can0", "idle.log"]).unwrap();
+        assert_eq!((cli.live.as_deref(), cli.files.len()), (Some("can0"), 1));
+        let cli = Cli::try_parse_from(["cantilever", "idle.log", "--live"]).unwrap();
+        assert_eq!((cli.live.as_deref(), cli.files.len()), (Some(""), 1));
     }
 
     #[test]

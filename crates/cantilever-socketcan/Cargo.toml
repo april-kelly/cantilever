@@ -1,0 +1,15 @@
+[package]
+name = "cantilever-socketcan"
+description = "SocketCAN for cantilever: find and configure CAN interfaces and read frames from them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cantilever-core.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true

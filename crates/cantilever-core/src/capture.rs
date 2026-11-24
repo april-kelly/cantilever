@@ -1,5 +1,10 @@
 //! Captures: parsed logs with their per-message index, statistics and
-//! playback checkpoints. A capture is immutable once built.
+//! playback checkpoints.
+//!
+//! A capture built from a file is immutable. One that is recorded live
+//! ([`Capture::live`]) takes in frames as they arrive and is complete after
+//! each of them, so that everything that reads a capture reads a live one the
+//! same way; once [sealed](Capture::seal) it is immutable too.
 
 use std::fmt;
 use std::fs::File;
@@ -10,9 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
-use crate::frame::{Frame, FrameKind, KeyMap, MessageKey, flags};
+use crate::frame::{CANFD_MAX_DLEN, Frame, FrameKind, KeyMap, MessageKey, flags};
 use crate::parser::{self, ParseError, ParseOptions, ParsedLog, TimestampMode};
-use crate::stats::{MessageStats, compute_stats};
+use crate::stats::{MessageStats, StatsAccum, compute_stats, frame_bus_bits};
 
 /// Identifies a capture within a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -60,7 +65,114 @@ impl Default for KeyCursor {
     }
 }
 
-/// A parsed log file.
+/// A frame as it was received: when, what, and its payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Received<'a> {
+    /// Microseconds since the epoch.
+    pub abs_us: u64,
+    pub key: MessageKey,
+    pub kind: FrameKind,
+    /// See [`flags`]. Whether the payload changed is not known yet.
+    pub flags: u8,
+    /// Payload length in bytes; for remote frames the requested DLC.
+    pub len: u8,
+    /// Empty for remote frames.
+    pub data: &'a [u8],
+}
+
+impl Received<'_> {
+    /// Append the frame as the line `candump -L` would write for it.
+    pub fn write_log_line(&self, iface: &str, out: &mut String) {
+        let frame =
+            Frame { ts_us: 0, data_off: 0, key: self.key, iface: 0, kind: self.kind, len: self.len, flags: self.flags };
+        parser::format_log_line(self.abs_us, iface, &frame, self.data, out);
+    }
+}
+
+/// Frames in the order they arrived from a bus, before they are part of a
+/// capture: what a reader hands over at a time.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameBatch {
+    frames: Vec<Arrival>,
+    payload: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Arrival {
+    abs_us: u64,
+    /// Where the payload starts in the batch.
+    off: usize,
+    key: MessageKey,
+    kind: FrameKind,
+    len: u8,
+    flags: u8,
+}
+
+impl FrameBatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add a frame received at `abs_us` (microseconds since the epoch).
+    /// `len` is the payload length, or the requested DLC of a remote frame;
+    /// a data or error frame carries no more than `data` holds.
+    pub fn push(&mut self, abs_us: u64, key: MessageKey, kind: FrameKind, flags: u8, len: u8, data: &[u8]) {
+        let (len, stored) = match kind {
+            FrameKind::Remote => (len, 0),
+            _ => {
+                let n = (len as usize).min(data.len()).min(CANFD_MAX_DLEN);
+                (n as u8, n)
+            }
+        };
+        let off = self.payload.len();
+        self.payload.extend_from_slice(&data[..stored]);
+        self.frames.push(Arrival { abs_us, off, key, kind, len, flags: flags & !flags::CHANGED });
+    }
+
+    pub fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.frames.clear();
+        self.payload.clear();
+    }
+
+    /// The frames, oldest first.
+    pub fn iter(&self) -> impl Iterator<Item = Received<'_>> + '_ {
+        self.frames.iter().map(|a| {
+            let stored = if a.kind == FrameKind::Remote { 0 } else { a.len as usize };
+            Received {
+                abs_us: a.abs_us,
+                key: a.key,
+                kind: a.kind,
+                flags: a.flags,
+                len: a.len,
+                data: &self.payload[a.off..a.off + stored],
+            }
+        })
+    }
+}
+
+/// What a capture that is still receiving frames keeps besides what it
+/// shows: enough to take in the next frame without looking at the earlier
+/// ones again.
+#[derive(Clone, Debug, Default)]
+struct Growth {
+    /// Per dense key id, the state after every frame so far.
+    cursors: Vec<KeyCursor>,
+    /// Per dense key id, the running state behind its statistics.
+    accum: Vec<StatsAccum>,
+    /// When the bus was last heard from, frame or not (microseconds since the epoch).
+    heard_abs_us: u64,
+}
+
+/// A parsed log file, or a recording in progress.
+#[derive(Clone)]
 pub struct Capture {
     pub id: CaptureId,
     pub path: PathBuf,
@@ -100,6 +212,8 @@ pub struct Capture {
     pub file_size: u64,
     /// Hex SHA-256 of the file on disk, when loaded from one.
     pub sha256: Option<String>,
+    /// Present while frames can still be appended.
+    growth: Option<Box<Growth>>,
 }
 
 impl fmt::Debug for Capture {
@@ -223,6 +337,137 @@ impl Capture {
             truncated,
             file_size,
             sha256,
+            growth: None,
+        }
+    }
+
+    /// A capture without frames yet, to [`append`](Self::append) the frames
+    /// of interface `iface` to as they arrive. `path` is where they are
+    /// being recorded.
+    pub fn live(id: CaptureId, label: &str, path: PathBuf, iface: &str) -> Capture {
+        let parsed = ParsedLog { interfaces: vec![iface.to_string()], ..Default::default() };
+        let mut capture =
+            Self::build(CaptureParts { id, path, label: label.to_string(), parsed, file_size: 0, sha256: None });
+        capture.growth = Some(Box::default());
+        capture
+    }
+
+    /// Whether frames can still be appended.
+    pub fn is_growing(&self) -> bool {
+        self.growth.is_some()
+    }
+
+    /// Take in frames that have arrived, in order. Index, change flags,
+    /// statistics and checkpoints are complete again afterwards, exactly as
+    /// if the capture had been built from all of its frames at once.
+    ///
+    /// Time starts at the first frame, as it does in a capture read from a
+    /// file, and never runs backwards even if the clock of the host does.
+    /// Returns how many frames were taken: all of them, unless the capture
+    /// is sealed or has reached the size limit (it is `truncated` then).
+    pub fn append(&mut self, batch: &FrameBatch) -> usize {
+        let Some(growth) = self.growth.as_deref_mut() else { return 0 };
+        let mut taken = 0;
+        for r in batch.iter() {
+            if self.frames.len() >= u32::MAX as usize - 1 || self.payload.len() + r.data.len() > u32::MAX as usize {
+                self.truncated = true;
+                break;
+            }
+            if self.frames.is_empty() {
+                self.start_abs_us = r.abs_us;
+            }
+            growth.heard_abs_us = growth.heard_abs_us.max(r.abs_us);
+            let ts_us = r.abs_us.saturating_sub(self.start_abs_us).max(self.duration_us);
+            let index = self.frames.len() as u32;
+            let data_off = self.payload.len();
+            let mut frame = Frame {
+                ts_us,
+                data_off: data_off as u32,
+                key: r.key,
+                iface: 0,
+                kind: r.kind,
+                len: r.len,
+                flags: r.flags & !flags::CHANGED,
+            };
+            self.payload.extend_from_slice(r.data);
+            if frame.kind == FrameKind::Error {
+                self.error_frames += 1;
+                self.bus_bits += frame_bus_bits(&frame, &[]) as u64;
+            } else {
+                let dense = match self.key_ids.get(&frame.key) {
+                    Some(&dense) => dense as usize,
+                    None => {
+                        let dense = self.key_order.len();
+                        self.key_ids.insert(frame.key, dense as u32);
+                        self.key_order.push(frame.key);
+                        let at = self.sorted_keys.partition_point(|k| *k < frame.key);
+                        self.sorted_keys.insert(at, frame.key);
+                        self.index.push(Vec::new());
+                        self.stats.push(MessageStats::default());
+                        growth.cursors.push(KeyCursor::EMPTY);
+                        growth.accum.push(StatsAccum::default());
+                        dense
+                    }
+                };
+                let data = &self.payload[data_off..];
+                let prev = match growth.cursors[dense].last_data {
+                    NONE => None,
+                    prev => {
+                        let p = &self.frames[prev as usize];
+                        Some(&self.payload[p.data_off as usize..p.data_off as usize + p.len as usize])
+                    }
+                };
+                if frame.kind == FrameKind::Data {
+                    self.data_frames += 1;
+                    if prev != Some(data) {
+                        frame.flags |= flags::CHANGED;
+                    }
+                } else {
+                    self.remote_frames += 1;
+                }
+                self.bus_bits += frame_bus_bits(&frame, data) as u64;
+                growth.accum[dense].push(&mut self.stats[dense], &frame, data, prev);
+                growth.cursors[dense].apply(index, &frame);
+                self.index[dense].push(index);
+            }
+            self.frames.push(frame);
+            self.duration_us = ts_us;
+            if self.frames.len().is_multiple_of(CHECKPOINT_INTERVAL) {
+                self.checkpoints.push(growth.cursors.clone());
+            }
+            taken += 1;
+        }
+        taken
+    }
+
+    /// Note that the bus was listened to until `abs_us` (microseconds since
+    /// the epoch), whether or not anything was heard.
+    pub fn heard_until(&mut self, abs_us: u64) {
+        if let Some(growth) = &mut self.growth {
+            growth.heard_abs_us = growth.heard_abs_us.max(abs_us);
+        }
+    }
+
+    /// How far the capture reaches in its own time: to the last frame, or
+    /// while it is growing to the moment the bus was last listened to, which
+    /// on a quiet bus is later.
+    pub fn live_edge_us(&self) -> u64 {
+        match &self.growth {
+            Some(growth) if !self.frames.is_empty() => {
+                self.duration_us.max(growth.heard_abs_us.saturating_sub(self.start_abs_us))
+            }
+            _ => self.duration_us,
+        }
+    }
+
+    /// End the recording: no more frames are taken, and the capture is what
+    /// reading its recording from a file would give.
+    pub fn seal(&mut self) {
+        self.growth = None;
+        self.frames.shrink_to_fit();
+        self.payload.shrink_to_fit();
+        for v in &mut self.index {
+            v.shrink_to_fit();
         }
     }
 
@@ -710,6 +955,190 @@ mod tests {
         cap.cursors_at(n, &mut fast);
         let total: u32 = fast.iter().map(|c| c.count).sum();
         assert_eq!(total as usize, n);
+    }
+
+    /// Everything a capture holds, whether it was built at once or grew.
+    fn assert_same(grown: &Capture, built: &Capture) {
+        assert_eq!(grown.frames, built.frames);
+        assert_eq!(grown.payload, built.payload);
+        assert_eq!(grown.key_order, built.key_order);
+        assert_eq!(grown.sorted_keys, built.sorted_keys);
+        assert_eq!(grown.key_ids, built.key_ids);
+        assert_eq!(grown.index, built.index);
+        assert_eq!(grown.stats, built.stats);
+        assert_eq!(grown.checkpoints, built.checkpoints);
+        assert_eq!(grown.interfaces, built.interfaces);
+        assert_eq!((grown.start_abs_us, grown.duration_us), (built.start_abs_us, built.duration_us));
+        assert_eq!(
+            (grown.data_frames, grown.remote_frames, grown.error_frames, grown.bus_bits),
+            (built.data_frames, built.remote_frames, built.error_frames, built.bus_bits)
+        );
+    }
+
+    /// The frames of `built` received again, in batches of the sizes `chunks` gives.
+    fn regrow(built: &Capture, mut chunks: impl FnMut() -> usize) -> Capture {
+        let mut live = Capture::live(built.id, &built.label, built.path.clone(), &built.interfaces[0]);
+        let mut batch = FrameBatch::new();
+        let mut frames = built.frames.iter().peekable();
+        while frames.peek().is_some() {
+            batch.clear();
+            for f in frames.by_ref().take(chunks().max(1)) {
+                batch.push(built.start_abs_us + f.ts_us, f.key, f.kind, f.flags, f.len, built.data(f));
+            }
+            assert_eq!(live.append(&batch), batch.len());
+            // Complete after every batch, not just at the end.
+            assert_eq!(live.checkpoints.len(), live.frames.len() / CHECKPOINT_INTERVAL);
+            assert_eq!(live.duration_us, live.frames.last().unwrap().ts_us);
+        }
+        live
+    }
+
+    #[test]
+    fn a_capture_that_grew_equals_one_built_at_once() {
+        // Real traffic: classic, extended, J1939 transport sessions.
+        for name in ["idle.log", "brake.log", "j1939.log", "human_ta.log"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data").join(name);
+            let built = load_capture(&path, CaptureId(7), &LoadOptions::default(), None).unwrap();
+            assert_eq!(built.interfaces.len(), 1, "{name}");
+            for chunk in [1, 7, 4096] {
+                let grown = regrow(&built, || chunk);
+                assert!(grown.is_growing());
+                assert_same(&grown, &built);
+            }
+        }
+        // Long enough for several checkpoints, with keys that appear late,
+        // remote requests, error frames and frames that share a timestamp.
+        let mut b = CaptureBuilder::new().start_abs_us(1_700_000_000_000_000);
+        let n = CHECKPOINT_INTERVAL * 2 + 1234;
+        for i in 0..n {
+            let ts = (i as u64 / 3) * 100;
+            let key = MessageKey::standard((i % 7) as u32 + if i > CHECKPOINT_INTERVAL { 0x10 } else { 0 });
+            match i % 97 {
+                5 => b.remote(ts, key, 4),
+                11 => b.error(ts, 0x80, &[0; 8]),
+                _ => b.data(ts, key, &[(i / 50) as u8, 0x55, (i % 3) as u8][..1 + i % 3]),
+            };
+        }
+        let built = b.build(CaptureId(3), "big");
+        assert_eq!(built.frames.len(), n);
+        let mut sizes = [1usize, 30_000, 2, 5_000, 40_000].into_iter().cycle();
+        let mut grown = regrow(&built, || sizes.next().unwrap());
+        assert_same(&grown, &built);
+        // Playback state can be restored anywhere while it grows, and sealing changes nothing.
+        let (mut a, mut z) = (Vec::new(), Vec::new());
+        for pos in [0, 1, CHECKPOINT_INTERVAL, CHECKPOINT_INTERVAL + 1, n - 1, n] {
+            grown.cursors_at(pos, &mut a);
+            built.cursors_at(pos, &mut z);
+            assert_eq!(a, z, "pos {pos}");
+        }
+        grown.seal();
+        assert!(!grown.is_growing());
+        assert_same(&grown, &built);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn growing_in_any_batches_gives_the_same_capture(
+            frames in proptest::collection::vec(
+                (0usize..4, 0usize..6, 0u8..12, proptest::collection::vec(0u8..3, 0..10)),
+                1..300,
+            ),
+            chunks in proptest::collection::vec(1usize..40, 1..8),
+        ) {
+            const KEYS: [MessageKey; 6] = [
+                MessageKey::standard(0x100),
+                MessageKey::standard(0x101),
+                MessageKey::extended(0x18FE_F100),
+                MessageKey::extended(0x100),
+                MessageKey::standard(0x123).with_fd(true),
+                MessageKey::standard(0x7FF),
+            ];
+            let mut b = CaptureBuilder::new().start_abs_us(42);
+            let mut ts = 0;
+            for (gap, key, kind, data) in &frames {
+                ts += [0u64, 1, 250, 10_000][*gap];
+                let key = KEYS[*key];
+                match kind {
+                    0 => b.remote(ts, key, data.len().min(8) as u8),
+                    1 => b.error(ts, 0x04, &[0; 8]),
+                    _ => b.data(ts, key, &data[..data.len().min(if key.fd { 64 } else { 8 })]),
+                };
+            }
+            let built = b.build(CaptureId(1), "p");
+            let mut sizes = chunks.iter().copied().cycle();
+            let grown = regrow(&built, || sizes.next().unwrap());
+            assert_same(&grown, &built);
+        }
+    }
+
+    #[test]
+    fn a_growing_capture_keeps_time_and_stops_when_sealed() {
+        let mut live = Capture::live(CaptureId(9), "can0", PathBuf::from("can0.log"), "can0");
+        assert!(live.is_growing() && live.frames.is_empty());
+        assert_eq!(live.interfaces, vec!["can0"]);
+        // Nothing heard yet: there is no time to speak of.
+        live.heard_until(5_000_000);
+        assert_eq!((live.duration_us, live.live_edge_us()), (0, 0));
+        let mut batch = FrameBatch::new();
+        batch.push(10_000_000, K1, FrameKind::Data, flags::CHANGED | flags::TX, 2, &[1, 2, 3]);
+        batch.push(10_000_500, K2, FrameKind::Remote, 0, 4, &[9, 9, 9, 9]);
+        // The host's clock steps back: the capture's time stands still instead.
+        batch.push(9_999_000, K1, FrameKind::Data, 0, 2, &[1, 2]);
+        batch.push(10_002_000, K1, FrameKind::Data, 0, 8, &[1]);
+        assert_eq!((batch.len(), live.append(&batch)), (4, 4));
+        assert_eq!(live.start_abs_us, 10_000_000);
+        assert_eq!(live.frames.iter().map(|f| f.ts_us).collect::<Vec<_>>(), vec![0, 500, 500, 2_000]);
+        // A frame carries no more than it was given, and a remote frame nothing.
+        assert_eq!(live.frames.iter().map(|f| f.len).collect::<Vec<_>>(), vec![2, 4, 2, 1]);
+        assert_eq!(live.payload, vec![1, 2, 1, 2, 1]);
+        // What the reader knew about changes is not taken over; what it knew about direction is.
+        let changed: Vec<bool> = live.frames.iter().map(|f| f.changed()).collect();
+        assert_eq!(changed, vec![true, false, false, true]);
+        assert_eq!(live.frames[0].flags & flags::TX, flags::TX);
+        assert_eq!((live.data_frames, live.remote_frames), (3, 1));
+        assert_eq!(live.keys(), &[K1, K2]);
+        assert_eq!(live.stats(K1).unwrap().unique_payloads, 2);
+
+        // The edge is the last frame until the bus is known to have been quiet for longer.
+        assert_eq!(live.live_edge_us(), 2_000);
+        live.heard_until(10_750_000);
+        assert_eq!((live.duration_us, live.live_edge_us()), (2_000, 750_000));
+        live.heard_until(10_100_000);
+        assert_eq!(live.live_edge_us(), 750_000);
+
+        live.seal();
+        assert_eq!(live.live_edge_us(), 2_000);
+        assert_eq!(live.append(&batch), 0);
+        live.heard_until(99_000_000);
+        assert_eq!((live.frames.len(), live.live_edge_us()), (4, 2_000));
+        // A copy is a capture of its own.
+        let copy = live.clone();
+        assert_same(&copy, &live);
+    }
+
+    #[test]
+    fn received_frames_are_written_like_candump() {
+        let mut batch = FrameBatch::new();
+        batch.push(1_700_000_000_123_456, K1, FrameKind::Data, flags::TX, 2, &[0xDE, 0xAD]);
+        batch.push(1_700_000_000_223_456, MessageKey::extended(0x18FE_F100), FrameKind::Remote, 0, 8, &[]);
+        batch.push(1_700_000_000_323_456, MessageKey::extended(0x80), FrameKind::Error, 0, 8, &[0; 8]);
+        batch.push(1_700_000_000_423_456, K2.with_fd(true), FrameKind::Data, flags::BRS, 3, &[1, 2, 3]);
+        let mut text = String::new();
+        for frame in batch.iter() {
+            frame.write_log_line("can0", &mut text);
+        }
+        assert_eq!(
+            text,
+            "(1700000000.123456) can0 100#DEAD T\n\
+             (1700000000.223456) can0 18FEF100#R8\n\
+             (1700000000.323456) can0 20000080#0000000000000000\n\
+             (1700000000.423456) can0 200##1010203\n"
+        );
+        // Read back, the log is the capture that received the frames.
+        let mut live = Capture::live(CaptureId(1), "t", PathBuf::from("t"), "can0");
+        live.append(&batch);
+        assert_same(&live, &Capture::from_text(CaptureId(1), "t", &text));
+        assert!(FrameBatch::new().is_empty());
     }
 
     #[test]

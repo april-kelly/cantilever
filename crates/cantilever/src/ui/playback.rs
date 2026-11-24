@@ -12,7 +12,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Widget;
 
-use super::{block, draw_filter, paint, put, put_right};
+use super::{block, capture_label, draw_filter, paint, put, put_right};
 use crate::app::{App, DisplayMode, Focus, SlotState};
 use crate::rows::{MonRow, RowKind, TraceRow, byte_ages, decode_summary};
 use crate::util::{fmt_count, fmt_period, fmt_rate, fmt_secs, fmt_time};
@@ -280,10 +280,18 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 inner.x + 2,
                 y + 3,
                 inner.width.saturating_sub(2),
+                "L  capture live from a CAN interface",
+                theme.text(),
+            );
+            put(
+                buf,
+                inner.x + 2,
+                y + 4,
+                inner.width.saturating_sub(2),
                 ":project <file>  open a saved project",
                 theme.text(),
             );
-            put(buf, inner.x + 2, y + 4, inner.width.saturating_sub(2), "?  all keys", theme.text());
+            put(buf, inner.x + 2, y + 5, inner.width.saturating_sub(2), "?  all keys", theme.text());
         } else {
             for (i, slot) in app.slots.iter().enumerate() {
                 let (text, style) = match &slot.state {
@@ -358,9 +366,8 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
         if i > 0 {
             x = put(buf, x, area.y, 3, " + ", theme.dim());
         }
-        x = put(buf, x, area.y, area.right().saturating_sub(x), "●", theme.fg(app.colour(slot)));
         let style = if slot == app.current { theme.title() } else { theme.text() };
-        x = put(buf, x + 1, area.y, area.right().saturating_sub(x + 1).min(16), app.label(slot), style);
+        x = capture_label(buf, app, x, area.y, area.right().saturating_sub(x), slot, style);
     }
     let ready = app.ready_slots().len();
     if ready > 1 || app.playback.mode != DisplayMode::Single {
@@ -462,12 +469,13 @@ fn draw_monitor(frame: &mut Frame, app: &mut App, area: Rect, strip: usize, slot
     let buf = frame.buffer_mut();
     cols.header(buf, inner.y, theme.header());
     if rows.is_empty() {
-        let msg = if app.filter.is_all() && !app.playback.hide_static {
-            "No messages."
-        } else {
-            "No messages match the filter."
+        let silent = slots.iter().find(|&&s| app.is_recording(s) && total == 0).and_then(|&s| app.recording(s));
+        let msg = match silent {
+            Some(live) => format!("Listening on {}: nothing heard yet. (Is the bitrate that of the bus?)", live.iface),
+            None if app.filter.is_all() && !app.playback.hide_static => "No messages.".to_string(),
+            None => "No messages match the filter.".to_string(),
         };
-        put(buf, body.x + 2, body.y, body.width.saturating_sub(2), msg, theme.dim());
+        put(buf, body.x + 2, body.y, body.width.saturating_sub(2), &msg, theme.dim());
         return;
     }
     let window = app.fade_window_us();
@@ -753,6 +761,8 @@ pub fn draw_transport(frame: &mut Frame, app: &mut App, area: Rect, extents: u16
     }
     let buf = frame.buffer_mut();
     let (icon, word, style) = match app.engine.state() {
+        // At the end of a recording in progress: what is on display is what is on the bus.
+        PlayState::Playing if app.engine.is_following() => ("●", "LIVE   ", theme.live()),
         PlayState::Playing => ("▶", "PLAYING", theme.ok()),
         PlayState::Paused => ("⏸", "PAUSED ", theme.warn()),
         PlayState::Stopped => ("■", "STOPPED", theme.dim()),

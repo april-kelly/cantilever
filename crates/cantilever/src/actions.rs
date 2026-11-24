@@ -38,6 +38,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("w [file]", "save the project (optionally under a new name)"),
     ("q", "quit; q! discards changes, wq saves first"),
     ("open <file>...", "add capture files; a .toml project is opened, .dbc files are imported"),
+    ("live [interface|stop]", "capture from a CAN interface as it happens; :live stop ends it"),
     ("project <file>", "open another project (whatever the file is called)"),
     ("close [capture]", "remove a capture from the project"),
     ("reload [capture]", "re-read a capture from disk"),
@@ -193,6 +194,7 @@ impl App {
             FocusNext => self.cycle_focus(true),
             FocusPrev => self.cycle_focus(false),
             Open => self.open_capture_prompt(),
+            Live => self.live_key(),
             Export => self.open_export_form(),
             Filter => {
                 let current = self.filter.source().to_string();
@@ -261,6 +263,8 @@ impl App {
             SeekBackBig => self.engine.seek_by(-10_000_000),
             SeekFwdBig => self.engine.seek_by(10_000_000),
             SeekStart => self.engine.seek(0),
+            // The end of a recording in progress is now: go there and stay with it.
+            SeekEnd if self.engine.has_live_source() => self.follow_live(),
             SeekEnd => self.engine.seek(u64::MAX),
             GotoTime => {
                 self.popups.push(Popup::prompt("Go to time", "e.g. 1:23.456, 83.5 or +5s", "", PromptKind::GotoTime));
@@ -425,8 +429,8 @@ impl App {
         }
         match self.view {
             View::Playback => {
+                // The Inspector shows for as long as it has the focus, also when it is hidden otherwise.
                 if self.sel_key.is_some() {
-                    self.inspector.visible = true;
                     self.focus = Focus::Inspector;
                     self.inspector.cursor = 0;
                 }
@@ -441,9 +445,20 @@ impl App {
             self.quit = true;
             return;
         }
+        let mut lines = vec![(LineKind::Normal, "The project has unsaved changes.".to_string())];
+        for slot in self.live_slots() {
+            lines.push((
+                LineKind::Dim,
+                format!(
+                    "Quitting ends the capture of {}; what was heard is in {}.",
+                    self.recording(slot).map_or("", |l| l.iface.as_str()),
+                    self.project.captures[slot].path.display()
+                ),
+            ));
+        }
         self.popups.push(Popup::Confirm(Confirm {
             title: "Unsaved changes".into(),
-            lines: vec![(LineKind::Normal, "The project has unsaved changes.".into())],
+            lines,
             options: vec![
                 ('s', "save and quit".into(), ConfirmAction::SaveAndQuit),
                 ('d', "discard and quit".into(), ConfirmAction::Quit),
@@ -1177,8 +1192,11 @@ impl App {
                             "{} frames · {} IDs · {}",
                             crate::util::fmt_count(c.frames.len() as u64),
                             c.key_count(),
-                            fmt_time(c.duration_us)
+                            fmt_time(c.live_edge_us())
                         );
+                        if let Some(live) = self.recording(i) {
+                            d = format!("LIVE from {} · {d}", live.iface);
+                        }
                         if cref.offset_us != 0 {
                             d.push_str(&format!(" · offset {}", fmt_offset(cref.offset_us)));
                         }
@@ -1199,7 +1217,7 @@ impl App {
             "Captures",
             PickerKind::Captures,
             items,
-            "Enter show · Space in/out of Stacked+Merged · a add · e settings · r reload · R relocate · s split ifaces · * reference · i info · d remove",
+            "Enter show · Space in/out of Stacked+Merged · a add · l live · e settings · r reload · R relocate · s split ifaces · * reference · i info · d remove",
         );
         picker.cursor = self.current.min(self.slots.len().saturating_sub(1));
         self.popups.push(Popup::Picker(picker));
@@ -1475,6 +1493,7 @@ impl App {
                     self.remove_capture(slot);
                 }
             }
+            ConfirmAction::StopLive => self.stop_all_live(),
             ConfirmAction::DeleteTag(name) => {
                 let edit = Edit::diff(&self.project, |p| p.delete_tag(&name));
                 self.commit("delete tag", edit);
@@ -1709,6 +1728,11 @@ impl App {
                 need(1, "project <file>")?;
                 self.open_session(Some(expand_home(rest)), Vec::new(), false)?;
             }
+            "live" => match args.first().copied() {
+                Some("stop") if self.live_slots().is_empty() => return Err("nothing is being captured".into()),
+                Some("stop") => self.stop_all_live(),
+                interface => self.open_live(interface),
+            },
             "close" => {
                 let slot = self.capture_arg(args.first().copied())?;
                 self.remove_capture(slot);

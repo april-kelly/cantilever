@@ -234,8 +234,12 @@ fn annotation_keys_work_in_compare() {
     // Filter on the tag.
     h.command("filter tag:lamp");
     assert_eq!(row_ids(&mut h), vec!["2F0"]);
-    // With the Inspector forced on (Tab), it shows the selection.
+    // The Inspector is hidden until asked for: Tab has only the table to go to.
     h.keys("tab");
+    assert_eq!(h.app.focus, Focus::Main(0));
+    assert!(!h.screen().contains("Inspector"));
+    // Shown (i), it can be gone to, and shows the selection.
+    h.keys("i tab");
     assert_eq!(h.app.focus, Focus::Inspector);
     assert!(h.screen().contains("0x2F0 BrakeLamp"));
 }

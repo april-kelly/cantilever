@@ -23,7 +23,8 @@ fn has_row(screen: &str, id: &str) -> bool {
 fn j1939() -> Harness {
     let mut h = Harness::with(130, 40, &["j1939.log"]);
     h.command("protocol j1939");
-    h.keys("end");
+    // With the Inspector, which is hidden until asked for.
+    h.keys("end i");
     h
 }
 

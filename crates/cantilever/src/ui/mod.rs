@@ -70,6 +70,21 @@ pub fn block<'a>(title: String, focused: bool, theme: &Theme) -> Block<'a> {
         .title_style(if focused { theme.title() } else { theme.dim() })
 }
 
+/// Name the capture in `slot` the way every view does: a dot in its colour,
+/// its label, and `LIVE` while it is being recorded. Returns the column
+/// after it.
+pub fn capture_label(buf: &mut Buffer, app: &App, x: u16, y: u16, width: u16, slot: usize, style: Style) -> u16 {
+    let theme = app.theme;
+    let end = x.saturating_add(width);
+    let mut x = put(buf, x, y, width, "●", theme.fg(app.colour(slot)));
+    x = put(buf, x + 1, y, end.saturating_sub(x + 1).min(16), app.label(slot), style);
+    if let Some(live) = app.recording(slot) {
+        let mark = if live.down { "LIVE (down)" } else { "LIVE" };
+        x = put(buf, x + 1, y, end.saturating_sub(x + 1), mark, theme.live());
+    }
+    x
+}
+
 /// A rectangle of at most `w` x `h` centred in `area`.
 pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
@@ -99,8 +114,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         // The graph wants every column, and says itself what the Inspector would.
         View::Signals => false,
     };
+    // Shown when asked for and there is room, and whenever it has the focus.
     let show_inspector =
-        app.inspector.visible && !detail_open && app.view != View::Signals && (fits || app.focus == Focus::Inspector);
+        !detail_open && app.view != View::Signals && ((app.inspector.visible && fits) || app.focus == Focus::Inspector);
     let (main, side) = if show_inspector && body.width > INSPECTOR_MIN_WIDTH + 30 {
         let width = match app.view {
             View::Playback | View::Signals => inspector_width(body.width),
@@ -156,6 +172,20 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     let w = right.chars().count() as u16 + 1;
     if area.width > x - area.x + w {
         put(buf, area.right() - w, area.y, w, &right, theme.dim());
+    }
+    // Whatever is on display: that something is being recorded is said on every screen.
+    let recording: Vec<String> = app
+        .live_slots()
+        .into_iter()
+        .filter_map(|slot| app.recording(slot))
+        .map(|live| if live.down { format!("{} (down)", live.iface) } else { live.iface.clone() })
+        .collect();
+    if !recording.is_empty() {
+        let text = format!("● LIVE {}", recording.join(" "));
+        let lw = text.chars().count() as u16 + 2;
+        if area.width > x - area.x + w + lw {
+            put(buf, area.right() - w - lw, area.y, lw, &text, theme.live());
+        }
     }
 }
 
@@ -234,6 +264,23 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
         ]
     } else {
         match app.view {
+            // While something is being recorded: how to look back, catch up and stop.
+            View::Playback if app.engine.has_live_source() => hints(
+                app,
+                ctx,
+                &[
+                    (TogglePlay, "pause/play"),
+                    (SeekBack, "look back"),
+                    (SeekEnd, "back to live"),
+                    (Live, "stop capturing"),
+                    (ToggleTrace, "trace"),
+                    (Tag, "tag"),
+                    (Rename, "name"),
+                    (BitInspector, "bits"),
+                    (Filter, "filter"),
+                    (Help, "help"),
+                ],
+            ),
             View::Playback => hints(
                 app,
                 ctx,

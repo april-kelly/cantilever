@@ -61,6 +61,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 fn draw_summary(buf: &mut Buffer, app: &App, area: Rect) {
     let theme = app.theme;
     let Some(table) = &app.compare.table else { return };
+    // A column for the mark of captures that are being recorded, when there are any.
+    let live_w = if app.compare.table_slots.iter().any(|&s| app.is_recording(s)) { 5 } else { 0 };
     for (i, &slot) in app.compare.table_slots.iter().enumerate().take(area.height as usize) {
         let y = area.y + i as u16;
         let Some(cap) = app.capture(slot) else { continue };
@@ -68,6 +70,10 @@ fn draw_summary(buf: &mut Buffer, app: &App, area: Rect) {
         x = put(buf, x + 1, y, 14, &format!("{:<13}", app.label(slot)), theme.title());
         let is_ref = i == table.reference;
         x = put(buf, x, y, 4, if is_ref { "REF" } else { "" }, theme.accent());
+        if app.is_recording(slot) {
+            put(buf, area.x + 20, y, 4, "LIVE", theme.live());
+        }
+        let x = x.max(area.x + 20) + live_w;
         let load = match app.project.captures[slot].bitrate.and_then(|b| cap.bus_load_percent(b)) {
             Some(l) => format!("{l:.1}%"),
             None => "?".to_string(),
@@ -75,14 +81,14 @@ fn draw_summary(buf: &mut Buffer, app: &App, area: Rect) {
         let unique = table.presence.unique.get(i).copied().unwrap_or(0);
         let text = format!(
             "{}  {} frames  {} IDs  load {}  errors {}  only here: {}",
-            fmt_time(cap.duration_us),
+            fmt_time(cap.live_edge_us()),
             fmt_count(cap.frames.len() as u64),
             cap.key_count(),
             load,
             cap.parse_error_count,
             unique
         );
-        let x = put(buf, x.max(area.x + 20), y, area.right().saturating_sub(x.max(area.x + 20)), &text, theme.text());
+        let x = put(buf, x, y, area.right().saturating_sub(x), &text, theme.text());
         // The file behind the label, as far as there is room for it.
         let cref = &app.project.captures[slot];
         let mut file = cref.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -228,6 +234,9 @@ fn draw_table(frame: &mut Frame, app: &mut App, area: Rect) {
         let mut label = format!("● {}", app.label(slot));
         if ci == table.reference {
             label.push_str(" (ref)");
+        }
+        if app.is_recording(slot) {
+            label.push_str(" LIVE");
         }
         let style = if ci == app.compare.col {
             theme.selected().patch(theme.fg(app.colour(slot)))

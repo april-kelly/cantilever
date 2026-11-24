@@ -1,8 +1,9 @@
 # cantilever
 
-A terminal UI for reverse-engineering CAN traffic from `candump` logs: replay
-captures, compare them, annotate what you learn, and export the result as a
-DBC file that cantools, SavvyCAN, CANdb++ or python-can can load.
+A terminal UI for reverse-engineering CAN traffic, from `candump` logs or live
+from a SocketCAN interface: replay captures, compare them, annotate what you
+learn, and export the result as a DBC file that cantools, SavvyCAN, CANdb++ or
+python-can can load.
 
 ```
  cantilever  1 Playback   2 Compare   3 Signals                                      project: untitled*
@@ -19,11 +20,14 @@ DBC file that cantools, SavvyCAN, CANdb++ or python-can can load.
 └──────────────────────────────────────────────────────────────────┘└──────────────────────────────┘
 ```
 
-The typical workflow: record a baseline log and a log of "the thing happening",
-open both, look at the Compare view for what differs, then name, tag and
-describe the interesting messages and bits, and try out in the Signals view
-what the bytes of a message might mean. Annotations live in a small TOML
-project file; the DBC is an export of it.
+(The Playback view, with the Inspector pinned beside it by `i`.)
+
+The typical workflow: record a baseline log and a log of "the thing happening"
+(with `candump`, or here: see [Live capture](#live-capture)), look at the
+Compare view for what differs, then name, tag and describe the interesting
+messages and bits, and try out in the Signals view what the bytes of a message
+might mean. Annotations live in a small TOML project file; the DBC is an
+export of it.
 
 ## Build and run
 
@@ -39,6 +43,7 @@ cantilever [OPTIONS] [FILES]...            open logs (plain, .gz or .zst) in the
 cantilever idle.log brake.log vendor.dbc   .dbc files among them are imported
 cantilever --project car.cantilever.toml       open a saved project
 cantilever car.cantilever.toml [FILES]...      the same: a .toml among the files is the project
+cantilever --live [INTERFACE] [FILES]...   start with the live capture dialog (Linux)
 cantilever summary <FILES>...              per-ID statistics, no TUI
 cantilever compare <A> <B>... [--by pgn] [--csv]
 cantilever export --project p.cantilever.toml --out car.dbc [--include-guesses]
@@ -67,6 +72,123 @@ timestamps (`-td`) are detected and converted. Captures start at t = 0 by
 default; `:align absolute` keeps real start times and `:offset <capture>
 <time>` shifts one capture.
 
+## Live capture
+
+`L` (or `:live`, or starting with `--live`) records from a SocketCAN interface
+while you look at what arrives. It opens a dialog with the CAN interfaces that
+`ip link` lists, each shown as it is set at this moment:
+
+```
+┏ Live capture ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Interface          can0  can1  vcan0                                             ┃
+┃ Bitrate           500k                                                           ┃
+┃ Sample point      0.875                                                          ┃
+┃ Listen only       [ ] no                                                         ┃
+┃ Record to         can0.log                                                       ┃
+┃ now: gs_usb · down · 250 kbit/s · sample point 0.875 · listen-only               ┃
+┃ Enter first runs these as root, through sudo where it takes that:                ┃
+┃ ip link set can0 type can bitrate 500000 sample-point 0.875 listen-only off      ┃
+┃ ip link set can0 up                                                              ┃
+┃                                                                                  ┃
+┃ never transmit, not even the acknowledgement of a frame                          ┃
+┃ ↑↓ fields · Enter start capturing · Ctrl-r look again · Esc cancel               ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+```
+
+The fields start out with the adapter's current settings: bitrate, sample
+point (`0.875` or `87.5%`; empty leaves it to the driver), listen-only, and
+CAN FD with its data bitrate where the controller may be able to do it. `←`
+`→` on the first field choose another interface, whose settings then replace
+them. A virtual interface (`vcan`, `vxcan`) has nothing to set. The `now:`
+line says how the interface is, and the lines after it what `Enter` will do
+about the difference, as the `ip` commands it will run: none when the
+interface is up and already set as the fields say, only `ip link set … up`
+when it is merely down, and never more than what differs (changing a setting
+means taking the interface down first, which interrupts whoever else uses
+it). A controller that went bus-off is restarted. With no CAN interface
+present the dialog says so and keeps looking, so an adapter plugged in now
+appears by itself; `Ctrl-r` looks again at once.
+
+**Root.** Reading an interface takes no privileges; setting one up does. The
+commands are first tried as you, which is enough for root and for a user who
+may administer the network. Where that is refused they are run through
+`sudo`, the way they would be in a terminal, except that `sudo` talks to a
+dialog: what it says is shown, and what it asks can be answered there. That
+is a password in most places, and may be something else first:
+
+```
+┏ sudo ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ Setting up can0 takes root. Once sudo knows it is you, it runs:                  ┃
+┃   ip link set can0 type can bitrate 500000 sample-point 0.875 listen-only off    ┃
+┃   ip link set can0 up                                                            ┃
+┃                                                                                  ┃
+┃ [sudo] Place your finger on the fingerprint reader                               ┃
+┃ [sudo] Verification timed out                                                    ┃
+┃                                                                                  ┃
+┃ [sudo: authenticate] Password: ••••••                                            ┃
+┃ It goes to sudo and nowhere else: it is not kept, shown or written down.         ┃
+┃ Enter give it to sudo · Esc give up                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+```
+
+* The words in the dialog are `sudo`'s own, and so is the decision: a finger
+  on the reader, a password, a code, or nothing at all when `sudo` still
+  remembers you from this terminal or is set up not to ask. In the last case
+  no dialog appears.
+* What you type shows as dots. It is written to `sudo`'s standard input and
+  to nothing else, and wiped from memory afterwards. It can be typed before
+  `sudo` asks (while it still waits for a finger, say) and is handed over
+  when it does.
+* If `sudo` does not take an answer it asks again, as often as it sees fit;
+  its last word is shown when it gives up. `Esc` gives up on your side.
+* `sudo` is only ever run to run one of the commands shown, never to find
+  out whether it would ask: where failed attempts are counted, an attempt
+  nobody can answer counts as one.
+* Without `sudo`, or if you would rather not: run the commands shown in
+  another terminal, press `Ctrl-r`, and `Enter` then has nothing left to set
+  up.
+
+**The capture.** What is heard is written to a candump log as it arrives:
+`can0.log` (or `can0-2.log`, …) next to the project, or in the directory
+cantilever was started in while the project has no file yet, or wherever
+*Record to* says. A recording never replaces a file that exists. So a live
+capture is a capture like any other, labelled by its file, that happens to be
+growing: it is in the project, and the log is complete on disk when it is
+stopped, or when something stops cantilever.
+
+While it runs, `● LIVE can0` is in the top bar of every view and the capture
+is marked `LIVE` wherever it is named. Playback follows the newest frames
+(the transport says `● LIVE`): `Space` holds the picture still while the
+recording goes on, `←` and `,` look back, and `End` returns to the live
+edge. The Monitor, the Trace, filters, Compare (brought up to date twice a
+second), the Signals view, J1939 and annotating all work on what has arrived
+so far, also next to captures opened from files.
+
+`L` again asks whether to stop, and `:live stop` stops without asking (that
+is the way in the Signals view, where `L` moves a signal). `:live can1` opens
+the dialog for a second capture, from another interface. Quitting and opening
+another project stop what is running first.
+
+When things go wrong: an interface that goes down is waited for, one that is
+unplugged ends the capture and keeps what was heard. Frames that arrived
+faster than they could be read are counted and reported. If the log can no
+longer be written, that is said, and `:export log <file>` saves what is in
+memory. A capture that heard nothing leaves neither a capture nor a file
+behind, and says so, which usually means the wrong bitrate.
+
+To try it without hardware:
+
+```sh
+sudo modprobe vcan && sudo ip link add dev vcan0 type vcan && sudo ip link set vcan0 up
+cantilever --live vcan0        # and in another terminal: cangen vcan0
+```
+
+Limits: SocketCAN is Linux; elsewhere the dialog says there is nothing to
+capture from. cantilever only listens: it never sends a frame (whether the
+controller acknowledges frames is the *Listen only* setting). Error frames
+are recorded. A capture is held in memory while it is open, about 40 bytes
+per frame, which is some 290 MB for an hour at 2000 frames a second.
+
 ## The three views
 
 **Playback** (`1`) replays the captures against one clock. The Monitor shows
@@ -86,8 +208,14 @@ period histogram and a sparkline of the byte or signal under the cursor.
 one lane per signal, and reshapes signals with single keys; see
 [Trying out signals](#trying-out-signals).
 
-The Inspector on the right (`i`) shows what is known about the selected
-message in Playback and Compare.
+The Inspector shows what is known about the selected message in Playback and
+Compare. It is hidden until asked for: `i` pins it to the right of the view
+(and hides it again), and `Enter` on a message in Playback opens it for as
+long as it has the focus (`Esc` or `Tab` leaves).
+
+The capture on display is named in every view: in the line under the tabs in
+Playback and Signals (`Capture: ● brake`), per column group in Compare, and
+with `LIVE` beside it while it is being recorded.
 
 ### Keys
 
@@ -105,6 +233,8 @@ message in Playback and Compare.
 | `v`, `f` | Monitor ↔ Trace; follow the playhead again |
 | `s` `r` `x` `b` | sort column, reverse, hide static IDs, binary payloads |
 | `c`, `C`, `{` `}` | display mode, capture selector, previous / next capture |
+| `L` | capture live from a CAN interface, or stop capturing |
+| `i`, `Enter`, `Tab` | pin the Inspector, open it for the selected message, move the focus |
 | `m`, `'` `"` | add a bookmark, next / previous bookmark |
 | `A` | mark this moment in each capture, then align the captures on it |
 | `t` `n` `d` `N` | tag, name, describe, set the transmitting node |
@@ -124,7 +254,7 @@ timeline.
 ### Commands (`:`)
 
 `w [file]`, `q`, `q!`, `wq`, `open <file>...`, `project <file>`,
-`close|reload|split-iface [capture]`, `offset <capture> <time>`,
+`live [interface|stop]`, `close|reload|split-iface [capture]`, `offset <capture> <time>`,
 `align first|absolute`, `bitrate <capture> <rate>`, `label <capture> <name>`,
 `goto <time>`, `speed <factor|max>`, `stop`, `filter [expr]`,
 `filter save|load|delete <name>`, `filters`, `tags`, `nodes`, `bookmarks`,
@@ -195,12 +325,13 @@ step.
 
 ```
  cantilever  1 Playback   2 Compare   3 Signals                                  project: untitled*
+ Capture: ● brake ▾ 1 of 2 with this message ({ } switch)
 ┌ 0x1A0 BrakeStatus · 8 bytes · payload at 00:03.000 · 250 frames · 50.0 Hz ───────────────────────┐
 │ byte  0  01    1  B4    2  00    3  95    4  00    5  FF    6  00    7  4C                       │
 │ bits  00000001 10110100 00000000 10010101 00000000 11111111 00000000 01001100                    │
 │ B3_7 · start 31 · 1 bit · Intel · bit · scale 1 · offset 0 · unit — · = 1                        │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-┏ Waterfall (auto) · 10 signals + 1 byte without one ━━━━━━━━━━━━━ ● brake · 00:00.000 – 00:04.998 ┓
+┏ Waterfall (auto) · 10 signals + 1 byte without one ━━━━━━━━━━━━━━━━━━━━━━━ 00:00.000 – 00:04.998 ┓
 ┃  Pressed      0|1@1+    bit     Pressed ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▒███████████████████████████▒▁▁▁▁▁▁▁▁▁▁▁┃
 ┃  PedalPos     8|8@1+    uint       90 % ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▂▂▃▃▄▅▅▆▆▇██████████████████▁▁▁▁▁▁▁▁▁▁▁▁┃
 ┃▸ B3_7         31|1@1+   bit           1 ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▒███████████████████████████┃
@@ -216,9 +347,10 @@ step.
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ```
 
-On top is the payload at the playhead with every signal's bits in its colour
-and the row under the cursor highlighted, and that row's properties spelled
-out. Below, each row has a lane; here byte 3, a counter, has been split into
+The first line names the capture that is plotted, and how many of the open
+captures have the message. Under it is the payload at the playhead with every
+signal's bits in its colour and the row under the cursor highlighted, and
+that row's properties spelled out. Below, each row has a lane; here byte 3, a counter, has been split into
 its bits with `b`. The rows are the signals of the message and,
 as candidates, every byte that changes and has no signal yet: the first
 change made to such a byte turns it into a signal, so there is nothing to
@@ -306,7 +438,7 @@ pgn,spn,name,start_bit,length,factor,offset,unit
 colour, offset, interface, bitrate, SHA-256), tags, nodes, bookmarks, saved
 filters, export settings and the annotations. Frames are never stored;
 captures are parsed again on open (`--cache` keeps a binary cache next to the
-project). Saves are atomic, and a modified project is autosaved every 60 s to
+project). A live capture is in the project as the log it was recorded to. Saves are atomic, and a modified project is autosaved every 60 s to
 `<project>.autosave`, which is offered for recovery after a crash.
 
 ```toml
@@ -418,10 +550,15 @@ desktop, files in the page cache, release build:
 | comparison of 5 captures × 2000 IDs | < 1 s | 3 ms |
 | key press to redraw on the 1 GB capture | < 50 ms | 14 ms worst (playback at max speed), otherwise below 3 ms |
 | a signal edit replotted in the Signals view, 1 GB capture, message with 503 000 frames | < 50 ms | 26–32 ms, 38 ms worst (histogram of 15 signals) |
+| frames a live capture can take in | more than a bus delivers (classic CAN at 1 Mbit/s: at most about 21 000 a second) | 2.8 million a second, 41 bytes per frame |
 
 Work that grows with the size of a capture (parsing, filtering the Trace by
 payload, J1939 analysis, splitting by interface, exporting a log) runs on
 worker threads once a capture exceeds 100 000 frames, so the UI stays live.
+A capture that is being recorded is not gone over again as it grows: its
+index, its statistics, the J1939 analysis and the list the Trace shows are
+each continued with the frames that arrived, a few milliseconds at a time
+between redraws.
 The graphs of the Signals view instead read a bounded number of frames per
 redraw (all of them for anything but very busy messages in very long
 captures), each once for all the signals on screen.
@@ -439,8 +576,19 @@ INSTA_UPDATE=always cargo test -p cantilever --test snapshots   # re-record scre
   comparison, playback engine, filter language, J1939, project model. No UI
   dependencies.
 * `crates/cantilever-dbc` — DBC export, import (via `can-dbc`) and merge.
+* `crates/cantilever-socketcan` — live capture: the CAN interfaces of the
+  machine and their settings (read from `ip -details -json link show`), the
+  `ip` commands that set one up, running them through `sudo` when that takes
+  root, and the thread that reads a raw CAN socket and records what it hears.
+  The project's only `unsafe` code is in its `socket.rs`. It builds
+  everywhere and captures on Linux.
 * `crates/cantilever` — the ratatui application and the CLI. The TUI is driven
   headlessly in `crates/cantilever/tests` through ratatui's `TestBackend`.
+  Live capture is tested there on a made-up machine (`tests/common/bench.rs`:
+  interfaces, a `sudo` that asks what real ones ask, and frames that arrive
+  when a test says so), so the tests need no adapter and no root. The
+  conversation with `sudo` is tested on its own against stand-in `ip` and
+  `sudo` scripts, and the socket code against frames sent over a socket pair.
 * `tests/data` — sample logs and `generate.py`, which regenerates them.
 
 Cross-validation against Python cantools:
@@ -474,9 +622,11 @@ cargo run --release -p cantilever --example bench_ui -- big.log
 
 ## Not in this version
 
-* Live capture from SocketCAN. The playback engine only talks to a
-  `FrameSource` trait, so a live source can be added without touching the
-  views; transmitting frames is out of scope.
+* Transmitting frames, and live capture from anything but SocketCAN: there
+  is none on Windows or macOS (record with the adapter's own tool and open
+  the log).
+* A live capture that outgrows memory: it is all kept, so a very long one is
+  better recorded with `candump -L` and opened afterwards.
 * ISO-TP, UDS, CANopen; log formats other than candump (ASC, BLF, TRC, PCAP).
 * Annotating reassembled J1939 transport payloads (they are display-only).
 * In the Signals view: several captures in one graph (one at a time, `{` `}`

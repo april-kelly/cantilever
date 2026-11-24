@@ -1,14 +1,16 @@
 //! Playback engine: a virtual clock that pulls frames from one or more
 //! [`FrameSource`]s and tracks the bus state at the playhead.
 //!
-//! The engine never reads files directly. In v1 every source is a
-//! [`FileSource`] over a parsed capture; a live bus can be added later by
-//! implementing [`FrameSource`] without touching the engine or the views.
+//! The engine never reads files or buses directly: every source is a
+//! [`CaptureSource`] over a capture, which is either a parsed file or a
+//! recording in progress. The second kind grows while it is played (see
+//! [`Engine::grow`]); a source over it is [live](SourceKind::Live), and
+//! playback that reaches its end waits there for more instead of stopping.
 //!
 //! All times here are *timeline* microseconds: each source shifts its
 //! capture-local timestamps by its alignment offset.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use crate::capture::{Capture, CaptureId, KeyCursor};
@@ -92,16 +94,25 @@ pub trait FrameSource: Send {
     fn frame_time(&self, index: usize) -> Option<u64> {
         self.capture().frames.get(index).map(|f| f.ts_us + self.shift_us())
     }
+
+    /// Read from `capture` from now on, and give back what was read from
+    /// until now. `capture` is a later version of the same recording: what
+    /// has been delivered stays as it was. A source that cannot change
+    /// captures gives `capture` itself back.
+    fn swap_capture(&mut self, capture: Arc<Capture>) -> Arc<Capture> {
+        capture
+    }
 }
 
-/// A source backed by a fully parsed capture file.
-pub struct FileSource {
+/// A source backed by a capture: a parsed file, or a recording that is
+/// still growing and whose source is live for as long as it does.
+pub struct CaptureSource {
     capture: Arc<Capture>,
     shift_us: u64,
     cursor: usize,
 }
 
-impl FileSource {
+impl CaptureSource {
     pub fn new(capture: Arc<Capture>, shift_us: u64) -> Self {
         Self { capture, shift_us, cursor: 0 }
     }
@@ -111,13 +122,13 @@ impl FileSource {
     }
 }
 
-impl FrameSource for FileSource {
+impl FrameSource for CaptureSource {
     fn id(&self) -> CaptureId {
         self.capture.id
     }
 
     fn kind(&self) -> SourceKind {
-        SourceKind::File
+        if self.capture.is_growing() { SourceKind::Live } else { SourceKind::File }
     }
 
     fn capture(&self) -> &Capture {
@@ -164,9 +175,18 @@ impl FrameSource for FileSource {
     }
 
     fn extent(&self) -> TimeRange {
-        TimeRange { start_us: self.shift_us, end_us: self.shift_us + self.capture.duration_us }
+        // A recording in progress reaches to where its bus was last listened to.
+        TimeRange { start_us: self.shift_us, end_us: self.shift_us + self.capture.live_edge_us() }
+    }
+
+    fn swap_capture(&mut self, capture: Arc<Capture>) -> Arc<Capture> {
+        std::mem::replace(&mut self.capture, capture)
     }
 }
+
+/// What a source reads from while its capture is being extended.
+static VACANT: LazyLock<Arc<Capture>> =
+    LazyLock::new(|| Arc::new(Capture::from_parsed(CaptureId(u32::MAX), "", Default::default())));
 
 /// A frame delivered by a [`MergeSource`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -328,6 +348,8 @@ pub struct Transport {
     pub state: PlayState,
     pub speed_index: usize,
     pub looping: bool,
+    /// Playback was keeping up with a live source.
+    pub following: bool,
 }
 
 /// The playback engine.
@@ -343,6 +365,10 @@ pub struct Engine {
     state: PlayState,
     speed_index: usize,
     looping: bool,
+    /// Playback has caught up with a live source and stays with it: the
+    /// playhead is wherever the newest frames are, however the clock here
+    /// and the time stamps there compare.
+    following: bool,
     scratch: Vec<MergedFrame>,
 }
 
@@ -359,6 +385,7 @@ impl Engine {
             state: PlayState::Stopped,
             speed_index: SPEED_1X,
             looping: false,
+            following: false,
             scratch: Vec::new(),
         };
         engine.seek_internal(0);
@@ -489,16 +516,20 @@ impl Engine {
         if self.merge.is_empty() {
             return;
         }
-        if self.playhead_us >= range.end_us && !self.has_live_source() {
+        let live = self.has_live_source();
+        if self.playhead_us >= range.end_us && !live {
             self.seek_internal(range.start_us);
         }
         self.state = PlayState::Playing;
+        // Started where a live source ends, playback is with it from the start.
+        self.following = live && self.playhead_us >= range.end_us;
     }
 
     pub fn pause(&mut self) {
         if self.state == PlayState::Playing {
             self.state = PlayState::Paused;
         }
+        self.following = false;
     }
 
     pub fn toggle_play(&mut self) {
@@ -509,10 +540,33 @@ impl Engine {
     pub fn stop(&mut self) {
         self.seek_internal(0);
         self.state = PlayState::Stopped;
+        self.following = false;
     }
 
-    fn has_live_source(&self) -> bool {
+    /// Whether a source that takes part in playback is still receiving frames.
+    pub fn has_live_source(&self) -> bool {
         (0..self.merge.len()).any(|i| self.enabled[i] && self.merge.source(i).kind() == SourceKind::Live)
+    }
+
+    /// Whether playback is keeping up with a live source: what the playhead
+    /// shows is what is on the bus. It does once it has reached the end of
+    /// such a source, and until it is paused or moved away from there.
+    pub fn is_following(&self) -> bool {
+        self.state == PlayState::Playing && self.following && self.has_live_source()
+    }
+
+    /// Let `grow` extend the capture behind source `i`, of which `capture`
+    /// is the caller's reference, and have the source read the result.
+    ///
+    /// The source gives up its own reference while that happens, so that a
+    /// capture nobody else holds grows in place. Whoever else does hold it
+    /// (a worker thread reading it) keeps the version it has: the capture is
+    /// then copied once, and it is the copy that grows.
+    pub fn grow<R>(&mut self, i: usize, capture: &mut Arc<Capture>, grow: impl FnOnce(&mut Capture) -> R) -> R {
+        drop(self.merge.source_mut(i).swap_capture(Arc::clone(&VACANT)));
+        let result = grow(Arc::make_mut(capture));
+        self.merge.source_mut(i).swap_capture(Arc::clone(capture));
+        result
     }
 
     /// Advance the virtual clock by `wall_elapsed * speed` and apply every
@@ -522,7 +576,10 @@ impl Engine {
             return false;
         }
         let range = self.extent();
+        let live = self.has_live_source();
         let mut target = match SPEED_RATIOS.get(self.speed_index) {
+            // With a live source, time is what that source says it is.
+            _ if self.following && live => range.end_us,
             Some(&(num, den)) => {
                 let total = wall_elapsed.as_nanos() * num as u128 + self.carry as u128;
                 let unit = den as u128 * 1000;
@@ -552,8 +609,9 @@ impl Engine {
         self.advance_to(target);
         if at_end {
             self.carry = 0;
-            if self.has_live_source() {
-                // Caught up with a live source: keep following it.
+            if live {
+                // Caught up with a live source: stay with it.
+                self.following = true;
             } else if self.looping && range.duration_us() > 0 {
                 self.seek_internal(range.start_us);
                 return true;
@@ -622,6 +680,8 @@ impl Engine {
         if self.state == PlayState::Stopped {
             self.state = PlayState::Paused;
         }
+        // Anywhere but the end of a live source is behind it.
+        self.following = self.following && target_us >= range.end_us;
     }
 
     /// Jump relative to the playhead.
@@ -709,6 +769,7 @@ impl Engine {
         if self.state != PlayState::Paused {
             self.state = PlayState::Paused;
         }
+        self.following = false;
     }
 
     /// Snapshot of the transport state.
@@ -718,6 +779,7 @@ impl Engine {
             state: self.state,
             speed_index: self.speed_index,
             looping: self.looping,
+            following: self.following,
         }
     }
 
@@ -726,7 +788,9 @@ impl Engine {
         self.speed_index = t.speed_index.min(SPEEDS.len());
         self.looping = t.looping;
         let end = self.extent().end_us;
-        self.seek_internal(t.playhead_us.min(end));
+        // What was keeping up with a live source goes on doing so, wherever that source is by now.
+        self.following = t.following && t.state == PlayState::Playing && self.has_live_source();
+        self.seek_internal(if self.following { end } else { t.playhead_us.min(end) });
         self.state = if self.merge.is_empty() { PlayState::Stopped } else { t.state };
     }
 
@@ -774,7 +838,7 @@ mod tests {
     fn engine(caps: &[(Arc<Capture>, u64)]) -> Engine {
         Engine::new(
             caps.iter()
-                .map(|(c, shift)| Box::new(FileSource::new(c.clone(), *shift)) as Box<dyn FrameSource>)
+                .map(|(c, shift)| Box::new(CaptureSource::new(c.clone(), *shift)) as Box<dyn FrameSource>)
                 .collect(),
         )
     }
@@ -999,8 +1063,8 @@ mod tests {
             (10, vec![(0, 0), (0, 10), (1, 10), (0, 20), (1, 20), (0, 30), (1, 30)]),
         ] {
             let mut m = MergeSource::new(vec![
-                Box::new(FileSource::new(c1.clone(), 0)),
-                Box::new(FileSource::new(c2.clone(), shift)),
+                Box::new(CaptureSource::new(c1.clone(), 0)),
+                Box::new(CaptureSource::new(c2.clone(), shift)),
             ]);
             let mut out = Vec::new();
             m.poll(12, &[true, true], &mut out).unwrap();
@@ -1014,7 +1078,7 @@ mod tests {
             assert_eq!(m.extent(&[false, true]), TimeRange { start_us: shift, end_us: 20 + shift });
         }
         // Disabled sources deliver nothing.
-        let mut m = MergeSource::new(vec![Box::new(FileSource::new(c1, 0)), Box::new(FileSource::new(c2, 0))]);
+        let mut m = MergeSource::new(vec![Box::new(CaptureSource::new(c1, 0)), Box::new(CaptureSource::new(c2, 0))]);
         let mut out = Vec::new();
         m.poll(1000, &[false, true], &mut out).unwrap();
         assert!(out.iter().all(|f| f.source == 1) && out.len() == 3);
@@ -1170,31 +1234,156 @@ mod tests {
         assert_eq!(e.state(), PlayState::Playing);
         assert_eq!(counts(&e, 0), (0, 0));
 
-        // 100 ms worth of frames arrive.
+        assert!(e.is_following());
+
+        // 100 ms worth of frames arrive: playback that waited for them is with them at once,
+        // whatever time has passed here in the meantime.
         available.store(cap.position_at(100_000), Ordering::Relaxed);
         assert_eq!(e.extent().end_us, 100_000);
         e.tick(ms(60));
-        assert_eq!(e.playhead_us(), 60_000);
-        assert_eq!(counts(&e, 0), (7, 3));
-        // Running into the live edge clamps but keeps playing.
-        e.tick(ms(500));
         assert_eq!(e.playhead_us(), 100_000);
         assert_eq!(e.state(), PlayState::Playing);
         assert_eq!(counts(&e, 0), (11, 5));
+        // Nothing new: nothing moves.
+        assert!(!e.tick(ms(500)));
+        assert!(e.is_following());
 
-        // More frames arrive; playback continues from the old edge.
+        // The buffered part can be rewound and replayed like a file, at the speed of the clock,
+        // while more arrives.
+        e.seek(20_000);
+        assert!(!e.is_following());
+        assert_eq!(counts(&e, 0), (3, 1));
         available.store(cap.frames.len(), Ordering::Relaxed);
         e.tick(ms(40));
-        assert_eq!(e.playhead_us(), 140_000);
-        assert_eq!(counts(&e, 0), (15, 6));
-
-        // The buffered part can be rewound and replayed like a file.
-        e.seek(20_000);
-        assert_eq!(counts(&e, 0), (3, 1));
-        e.play();
+        assert_eq!(e.playhead_us(), 60_000);
+        assert_eq!(counts(&e, 0), (7, 3));
+        assert!(!e.is_following());
+        // Running into the live edge is catching up: from there on playback stays with it.
         e.tick(ms(1000));
         assert_eq!(e.playhead_us(), 200_000);
         assert_eq!(e.cursor(0), cap.frames.len());
+        assert_eq!(e.state(), PlayState::Playing);
+        assert!(e.is_following());
+        // Pausing lets go; playing again from the edge is following again.
+        e.pause();
+        assert!(!e.is_following());
+        e.play();
+        assert!(e.is_following());
+        e.step_frame(false);
+        assert!(!e.is_following());
+    }
+
+    /// `n` frames from `start_us`, 1 ms apart: `A` counting up, every fourth one `B` instead.
+    fn arrivals(start_us: u64, n: u64) -> crate::capture::FrameBatch {
+        let mut batch = crate::capture::FrameBatch::new();
+        for i in 0..n {
+            let key = if i % 4 == 3 { B } else { A };
+            batch.push(start_us + i * 1000, key, FrameKind::Data, 0, 1, &[(i / 2) as u8]);
+        }
+        batch
+    }
+
+    #[test]
+    fn a_recording_in_progress_is_played_as_it_grows() {
+        const T0: u64 = 1_700_000_000_000_000;
+        let mut cap = Arc::new(Capture::live(CaptureId(1), "can0", "can0.log".into(), "can0"));
+        let mut e = Engine::new(vec![Box::new(CaptureSource::new(cap.clone(), 0))]);
+        assert!(e.has_live_source());
+        // Nothing received yet: playback waits at the start.
+        e.play();
+        assert!(!e.tick(ms(50)));
+        assert_eq!((e.playhead_us(), e.state(), e.extent().end_us), (0, PlayState::Playing, 0));
+        assert!(e.is_following());
+
+        // 100 frames arrive. Nobody else holds the capture, so it grows where it is.
+        let before = Arc::as_ptr(&cap);
+        assert_eq!(e.grow(0, &mut cap, |c| c.append(&arrivals(T0, 100))), 100);
+        assert_eq!(Arc::as_ptr(&cap), before);
+        assert_eq!(Arc::strong_count(&cap), 2, "the engine reads the same capture again");
+        assert_eq!(e.capture(0).frames.len(), 100);
+        assert_eq!(e.extent().end_us, 99_000);
+        // Playback that was waiting is where the news is, however little time passed here.
+        // Keys that did not exist when the engine was made are tracked like any other.
+        assert!(e.tick(ms(1)));
+        assert_eq!((e.playhead_us(), e.state()), (99_000, PlayState::Playing));
+        assert_eq!(counts(&e, 0), (75, 25));
+        assert!(e.is_following());
+
+        // The bus goes quiet: time goes on, and the playhead with it.
+        e.grow(0, &mut cap, |c| c.heard_until(T0 + 400_000));
+        assert_eq!(e.extent().end_us, 400_000);
+        e.tick(ms(1000));
+        assert_eq!(e.playhead_us(), 400_000);
+        assert!(e.is_following());
+
+        // Someone else is reading the capture (a worker thread, say): they keep
+        // what they have, and the capture that grows is a copy.
+        let reader = cap.clone();
+        e.grow(0, &mut cap, |c| c.append(&arrivals(T0 + 500_000, 40_000)));
+        assert_ne!(Arc::as_ptr(&cap), Arc::as_ptr(&reader));
+        assert_eq!((reader.frames.len(), cap.frames.len()), (100, 40_100));
+        assert!(std::ptr::eq(e.capture(0), &*cap));
+        drop(reader);
+
+        // What has been received can be paused, rewound and replayed like a file,
+        // across checkpoints, while more arrives.
+        e.pause();
+        assert!(!e.is_following());
+        e.seek(50_000);
+        assert_eq!(counts(&e, 0), (39, 12));
+        e.play();
+        e.tick(ms(10));
+        assert_eq!(e.playhead_us(), 60_000, "behind the bus, time passes as the clock says");
+        assert!(!e.is_following());
+        e.pause();
+        e.grow(0, &mut cap, |c| c.append(&arrivals(T0 + 41_000_000, 10)));
+        assert_eq!(e.extent().end_us, 41_009_000);
+        e.seek(u64::MAX);
+        assert_eq!(e.cursor(0), 40_110);
+        let mut expect = Vec::new();
+        cap.cursors_at(40_110, &mut expect);
+        assert_eq!(e.monitor(0), expect.as_slice());
+        e.seek(20_000_000);
+        cap.cursors_at(e.cursor(0), &mut expect);
+        assert_eq!(e.monitor(0), expect.as_slice());
+        // Playing from behind catches up and then follows again; looping does not apply.
+        e.set_looping(true);
+        e.set_speed_index(SPEEDS.len());
+        e.play();
+        e.tick(ms(1));
+        assert_eq!(e.playhead_us(), 41_009_000);
+        assert!(e.is_following());
+
+        // The recording ends: the source is a finished capture from then on.
+        e.set_looping(false);
+        e.grow(0, &mut cap, |c| c.seal());
+        assert!(!e.has_live_source() && !e.is_following());
+        e.tick(ms(10));
+        assert_eq!(e.state(), PlayState::Paused);
+        // Rebuilding the engine from the capture gives the same state.
+        let mut again = Engine::new(vec![Box::new(CaptureSource::new(cap.clone(), 0))]);
+        again.restore(e.transport());
+        assert_eq!(again.monitor(0), e.monitor(0));
+
+        // An engine rebuilt while playback follows a recording goes on following it.
+        let mut cap = Arc::new(Capture::live(CaptureId(2), "can1", "can1.log".into(), "can1"));
+        let mut e = Engine::new(vec![Box::new(CaptureSource::new(cap.clone(), 0))]);
+        e.play();
+        e.grow(0, &mut cap, |c| c.append(&arrivals(T0, 10)));
+        e.tick(ms(1));
+        let transport = e.transport();
+        assert!(transport.following);
+        drop(e);
+        Arc::make_mut(&mut cap).append(&arrivals(T0 + 50_000, 10));
+        let mut e = Engine::new(vec![Box::new(CaptureSource::new(cap.clone(), 0))]);
+        e.restore(transport);
+        assert!(e.is_following());
+        assert_eq!((e.playhead_us(), e.cursor(0)), (59_000, 20));
+        // One that was behind stays where it was.
+        e.seek(5_000);
+        let mut behind = Engine::new(vec![Box::new(CaptureSource::new(cap.clone(), 0))]);
+        behind.restore(e.transport());
+        assert_eq!((behind.playhead_us(), behind.is_following()), (5_000, false));
     }
 
     #[test]

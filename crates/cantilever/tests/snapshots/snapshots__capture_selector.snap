@@ -19,8 +19,8 @@ expression: h.screen()
 │                ┏ Captures ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ Hz · DLC 8     │
 │                ┃ [x] ● brake                 1202 frames · 6 IDs · 00:04.998                        ┃ 110 µs         │
 │                ┃ [x] ● idle                  1125 frames · 6 IDs · 00:04.997                        ┃ bits change    │
-│                ┃ Enter show · Space in/out of Stacked+Merged · a add · e settings · r reload · R    ┃                │
-│                ┃ relocate · s split ifaces · * reference · i info · d remove                        ┃                │
+│                ┃ Enter show · Space in/out of Stacked+Merged · a add · l live · e settings · r      ┃                │
+│                ┃ reload · R relocate · s split ifaces · * reference · i info · d remove             ┃                │
 │                ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                │
 │                                                                                ││     = 90 %                         │
 │                                                                                ││   Pressed 0|1@1+                   │

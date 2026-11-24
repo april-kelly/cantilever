@@ -3,12 +3,13 @@ source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
  cantilever  1 Playback   2 Compare   3 Signals                                  project: untitled*
+ Capture: ● brake ▾ 1 of 2 with this message ({ } switch)
 ┌ 0x1A0 BrakeStatus · 8 bytes · payload at 00:03.000 · 250 frames · 50.0 Hz ───────────────────────┐
 │ byte  0  01    1  B4    2  00    3  95    4  00    5  FF    6  00    7  4C                       │
 │ bits  00000001 10110100 00000000 10010101 00000000 11111111 00000000 01001100                    │
 │ B3_7 · start 31 · 1 bit · Intel · bit · scale 1 · offset 0 · unit — · = 1                        │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-┏ Waterfall (auto) · 10 signals + 1 byte without one ━━━━━━━━━━━━━ ● brake · 00:00.000 – 00:04.998 ┓
+┏ Waterfall (auto) · 10 signals + 1 byte without one ━━━━━━━━━━━━━━━━━━━━━━━ 00:00.000 – 00:04.998 ┓
 ┃  Pressed      0|1@1+    bit     Pressed ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▒███████████████████████████▒▁▁▁▁▁▁▁▁▁▁▁┃
 ┃  PedalPos     8|8@1+    uint       90 % ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▂▂▃▃▄▅▅▆▆▇██████████████████▁▁▁▁▁▁▁▁▁▁▁▁┃
 ┃▸ B3_7         31|1@1+   bit           1 ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▒███████████████████████████┃
@@ -20,7 +21,6 @@ expression: h.screen()
 ┃  B3_1         25|1@1+   bit           0 ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒┃
 ┃  B3_0         24|1@1+   bit           1 ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒┃
 ┃  byte 7                 raw        0x4C █▆▅▄▆▄▂▂▄▂▄▅▆█▇▁▇▃▅▄▆▄▅█▃▁▁▄▅▅▃▅▇▇▁▃▄▂▃▁█▂█▂▄▄▆▃▂▄▃▂▃▅▅▇▅┃
-┃                                                                                                  ┃
 ┃                                                                                                  ┃
 ┃                                                                                                  ┃
 ┃                                                                                                  ┃

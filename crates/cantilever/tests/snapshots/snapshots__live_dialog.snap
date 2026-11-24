@@ -1,0 +1,34 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  1 Playback   2 Compare   3 Signals                                             project: untitled
+ Capture: (none)   filter: (none)                                                                    sort: ID
+┏ Messages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃                                                                                                            ┃
+┃  No capture open.                                                                                          ┃
+┃                                                                                                            ┃
+┃  o  open a candump log (also .gz / .zst), a project or a .dbc                                              ┃
+┃  L  capture┏ Live capture ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓            ┃
+┃  :project <┃ Interface          can0  can1  vcan0                                             ┃            ┃
+┃  ?  all key┃ Bitrate           500k                                                           ┃            ┃
+┃            ┃ Sample point      0.875                                                          ┃            ┃
+┃            ┃ Listen only       [ ] no                                                         ┃            ┃
+┃            ┃ Record to         can0.log                                                       ┃            ┃
+┃            ┃ now: gs_usb · down · 250 kbit/s · sample point 0.875 · listen-only               ┃            ┃
+┃            ┃ Enter first runs these as root, through sudo where it takes that:                ┃            ┃
+┃            ┃ ip link set can0 type can bitrate 500000 sample-point 0.875 listen-only off      ┃            ┃
+┃            ┃ ip link set can0 up                                                              ┃            ┃
+┃            ┃                                                                                  ┃            ┃
+┃            ┃                                                                                  ┃            ┃
+┃            ┃ never transmit, not even the acknowledgement of a frame                          ┃            ┃
+┃            ┃                                                                                  ┃            ┃
+┃            ┃ ↑↓ fields · Enter start capturing · Ctrl-r look again · Esc cancel               ┃            ┃
+┃            ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛            ┃
+┃                                                                                                            ┃
+┃                                                                                                            ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ Transport ─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ■ STOPPED x1    00:00.000 / 00:00.000  ●────────────────────────────────────────────────────────────────── │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ Space play/pause  ] faster  → seek  . step  v trace  t tag  n name  d describe  B bits  / filter  ? help

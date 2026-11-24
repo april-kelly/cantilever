@@ -5,8 +5,12 @@
 
 mod common;
 
+use std::sync::Arc;
+
+use cantilever::popup::Popup;
 use cantilever_core::MessageKey;
 use common::Harness;
+use common::bench::Bench;
 use insta::assert_snapshot;
 
 const BRAKE: MessageKey = MessageKey::standard(0x1A0);
@@ -15,6 +19,8 @@ const BRAKE: MessageKey = MessageKey::standard(0x1A0);
 fn annotated(width: u16, height: u16) -> Harness {
     let mut h = Harness::with(width, height, &["brake.log", "idle.log"]);
     h.app.sel_key = Some(BRAKE);
+    // With the Inspector, which shows what is annotated here; it is hidden until asked for.
+    h.keys("i");
     h.keys("n").text("BrakeStatus").keys("enter t").text("brake").keys("enter");
     h.keys("d").text("Changes when the pedal is pressed. Byte 3 unknown.").keys("alt-3 ctrl-s");
     h.keys("N").text("ABS").keys("enter");
@@ -185,4 +191,56 @@ fn reference_size_100x30() {
     assert_snapshot!("reference_compare_detail", h.screen());
     h.keys("esc 1 B");
     assert_snapshot!("reference_bit_inspector", h.screen());
+}
+
+/// What a session looks like before anything is asked for: the table has the whole width.
+#[test]
+fn playback_without_the_inspector() {
+    let mut h = Harness::with(120, 20, &["brake.log", "idle.log"]);
+    h.keys("g").text("3").keys("enter");
+    assert_snapshot!("playback_default", h.screen());
+}
+
+#[test]
+fn live_capture() {
+    // The dialog, with an adapter that was set up before and is down.
+    let bench = Arc::new(Bench::locked(&["can0", "can1", "vcan0"], "hunter2"));
+    let mut h = Harness::new(110, 30);
+    h.app.can = bench.clone();
+    h.keys("L down ctrl-u").text("500k").keys("down down space");
+    assert_snapshot!("live_dialog", h.screen());
+    // Setting it up takes root: sudo waits for a finger first, and then asks for a password.
+    bench.state().finger = true;
+    h.keys("enter");
+    h.until("sudo to speak", |app| matches!(app.popups.last(), Some(Popup::Secret(_))));
+    bench.reader_gives_up();
+    h.until("sudo to ask", |app| matches!(app.popups.last(), Some(Popup::Secret(p)) if p.asked));
+    h.text("secret");
+    assert_snapshot!("sudo_prompt", h.screen());
+    h.keys("esc esc");
+
+    // A capture in progress, in each view.
+    let bench = Arc::new(Bench::with(&["vcan0"]));
+    let mut h = Harness::on(100, 30, &bench, "snapshot");
+    h.keys("L enter");
+    let mut frames: Vec<(u64, u32, Vec<u8>)> = Vec::new();
+    for ms in (0..3000u64).step_by(10) {
+        let ramp = (ms / 20) as u8;
+        frames.push((ms * 1000, 0x0C9, vec![0x0E, ramp, 0x00, (ms / 500) as u8]));
+        if ms % 20 == 0 {
+            frames.push((ms * 1000 + 300, 0x1A0, vec![(ms >= 1500) as u8, ramp.min(90), 0x00, (ms / 20) as u8]));
+        }
+        if ms % 100 == 0 {
+            frames.push((ms * 1000 + 600, 0x18FE_F100, vec![0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0]));
+        }
+    }
+    let frames: Vec<(u64, u32, &[u8])> = frames.iter().map(|(at, id, data)| (*at, *id, data.as_slice())).collect();
+    bench.hear("vcan0", &frames);
+    h.tick(33);
+    h.app.status = None;
+    assert_snapshot!("live_playback", h.screen());
+    h.keys("down 3");
+    assert_snapshot!("live_signals", h.screen());
+    h.keys("2");
+    assert_snapshot!("live_compare", h.screen());
 }

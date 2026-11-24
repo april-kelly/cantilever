@@ -60,7 +60,12 @@ fn lane(h: &mut Harness, name: &str) -> String {
 
 /// The line under the payload that spells out the row under the cursor.
 fn detail(h: &mut Harness) -> String {
-    h.screen().lines().nth(4).unwrap().trim_matches(['│', ' ']).to_string()
+    h.screen().lines().nth(5).unwrap().trim_matches(['│', ' ']).to_string()
+}
+
+/// The row the view begins with: whose frames are plotted.
+fn header(h: &mut Harness) -> String {
+    h.screen().lines().nth(1).unwrap().trim().to_string()
 }
 
 /// Put the cursor on a row.
@@ -124,7 +129,9 @@ fn the_view_shows_the_selected_message() {
     let s = h.screen();
     assert!(s.contains("0x1A0 · 8 bytes · first payload · 250 frames · 50.0 Hz"), "{s}");
     assert!(s.contains("Line (auto) · 0 signals + 4 bytes without one"), "{s}");
-    assert!(s.contains("● brake · 00:00.000 – 00:04.998"), "{s}");
+    // Whose frames these are is said where Playback says it, and what stretch of them on the graph.
+    assert_eq!(s.lines().nth(1).unwrap().trim(), "Capture: ● brake ▾ 1 of 2 with this message ({ } switch)");
+    assert!(s.contains(" 00:00.000 – 00:04.998 ┓"), "{s}");
     assert!(!s.contains("Inspector"), "the graph has the whole width\n{s}");
     // The bytes that change are there to be shaped; the constant ones are not.
     for byte in [0, 1, 3, 7] {
@@ -157,9 +164,9 @@ fn the_view_shows_the_selected_message() {
     assert!(s.contains("Signals view") && s.contains("Next type: uint, int, float, bit"), "{s}");
     assert!(s.contains("A float's exponent one bit wider"), "{s}");
     h.keys("esc");
-    // Tab has no other pane to go to, and i no Inspector to hide.
+    // Tab has no other pane to go to, and i no Inspector to show.
     h.keys("tab i");
-    assert!(h.app.inspector.visible);
+    assert!(!h.app.inspector.visible);
     h.keys("x");
     assert!(h.status().contains("Nothing to delete"), "x reached the view, not the Inspector: {}", h.status());
 }
@@ -558,7 +565,7 @@ fn graphs_follow_the_playhead_and_zoom() {
     assert!(h.status().contains("Zoom x2"), "{}", h.status());
     // 2.5 s around the playhead, to the column.
     let t = title(&mut h);
-    assert!(t.contains("● brake · 00:01.2") && t.contains(" – 00:03.7") && t.ends_with("· x2 ┓"), "{t}");
+    assert!(t.contains(" 00:01.2") && t.contains(" – 00:03.7") && t.ends_with("· x2 ┓"), "{t}");
     let zoomed = lane(&mut h, "B0_0");
     assert_ne!(whole, zoomed);
     assert!(
@@ -586,7 +593,7 @@ fn graphs_follow_the_playhead_and_zoom() {
     h.keys("g");
     let s = h.screen();
     let braille = |l: &str| l.chars().filter(|c| ('\u{2801}'..='\u{28FF}').contains(c)).count();
-    assert!(s.lines().filter(|l| braille(l) > 20).count() >= 7, "{s}");
+    assert!(s.lines().filter(|l| braille(l) > 20).count() >= 6, "{s}");
     select(&mut h, SigRow::Signal(7));
     let s = h.screen();
     let wave = s.lines().skip_while(|l| !l.starts_with("┃▸ B0_0")).take(3).collect::<Vec<_>>().join("\n");
@@ -984,13 +991,13 @@ fn long_payloads_other_captures_and_no_capture_at_all() {
     let s = h.screen();
     assert!(s.contains("64 bytes"), "{s}");
     // The payload scrolls to the byte under the cursor.
-    let bytes = s.lines().nth(2).unwrap();
+    let bytes = s.lines().nth(3).unwrap();
     assert!(bytes.contains(" 40 ") && !bytes.contains(" 0  00"), "{bytes}");
-    let bits = s.lines().nth(3).unwrap();
+    let bits = s.lines().nth(4).unwrap();
     assert!(bits.contains('‹') && bits.contains('›'), "{bits}");
     h.keys("] J J J");
     assert_eq!(signals(&h, key), ["Signal 344|16 intel uint"]);
-    assert!(h.screen().lines().nth(2).unwrap().contains(" 43 "), "{}", h.screen());
+    assert!(h.screen().lines().nth(3).unwrap().contains(" 43 "), "{}", h.screen());
     for _ in 0..30 {
         h.keys("J");
     }
@@ -998,13 +1005,14 @@ fn long_payloads_other_captures_and_no_capture_at_all() {
 
     // { and } go through the captures that have the message.
     let mut h = brake_signals();
-    assert!(title(&mut h).contains("● brake"), "{}", title(&mut h));
+    assert_eq!(header(&mut h), "Capture: ● brake ▾ 1 of 2 with this message ({ } switch)");
     h.keys("}");
     assert!(h.status().contains("Capture: idle"), "{}", h.status());
+    assert_eq!(header(&mut h), "Capture: ● idle ▾ 2 of 2 with this message ({ } switch)");
     let t = title(&mut h);
-    assert!(t.contains("● idle") && t.contains("2 bytes without one"), "the pedal never moves there: {t}");
+    assert!(t.contains("2 bytes without one"), "the pedal never moves there: {t}");
     h.keys("{");
-    assert!(title(&mut h).contains("● brake"));
+    assert!(header(&mut h).starts_with("Capture: ● brake "));
     h.keys("1");
     h.app.sel_key = Some(LAMP);
     h.keys("3 }");
@@ -1047,8 +1055,8 @@ fn the_cursor_and_the_playhead_are_marked() {
     let reversed = |x: u16, y: u16| buf[(x, y)].modifier.contains(Modifier::REVERSED);
     // The payload ribbon: the sixteen bits of the signal (bytes 1 and 2) stand out, their neighbours do not.
     let bits = |byte: u16| 8 + byte * 9..16 + byte * 9;
-    assert!(bits(1).chain(bits(2)).all(|x| reversed(x, 3)), "the signal's bits");
-    assert!(bits(0).chain(bits(3)).all(|x| !reversed(x, 3)), "other bytes");
+    assert!(bits(1).chain(bits(2)).all(|x| reversed(x, 4)), "the signal's bits");
+    assert!(bits(0).chain(bits(3)).all(|x| !reversed(x, 4)), "other bytes");
     // The lane of the row under the cursor is marked beside the graph.
     let lanes = h.app.layout.lanes.clone();
     let (cursor, _) = lanes[h.app.signals.cursor];

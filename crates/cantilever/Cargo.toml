@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 cantilever-core.workspace = true
 cantilever-dbc.workspace = true
+cantilever-socketcan.workspace = true
 ratatui.workspace = true
 ratatui-textarea.workspace = true
 nucleo-matcher.workspace = true

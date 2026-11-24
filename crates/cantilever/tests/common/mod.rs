@@ -1,7 +1,10 @@
 //! Headless driver for the application: feed keys, advance time, read the screen.
 #![allow(dead_code)]
 
+pub mod bench;
+
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use cantilever::app::App;
@@ -19,12 +22,45 @@ pub fn data(name: &str) -> PathBuf {
 pub struct Harness {
     pub app: App,
     pub terminal: Terminal<TestBackend>,
+    /// A directory of its own, removed when the harness is dropped.
+    scratch: Option<PathBuf>,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        // Readers are stopped before their recordings are swept away.
+        self.app.stop_all_live();
+        if let Some(dir) = &self.scratch {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 }
 
 impl Harness {
     pub fn new(width: u16, height: u16) -> Harness {
         let config = Config { theme: Some(ColourMode::Mono), autosave_secs: 0, ..Config::default() };
-        Harness { app: App::new(config), terminal: Terminal::new(TestBackend::new(width, height)).unwrap() }
+        let mut app = App::new(config);
+        // No test looks at the machine it runs on: there are no CAN interfaces unless it brings some.
+        app.can = Arc::new(bench::Bench::default());
+        Harness { app, terminal: Terminal::new(TestBackend::new(width, height)).unwrap(), scratch: None }
+    }
+
+    /// A session on a made-up machine. Recordings go to a directory of the
+    /// test's own, called `name`: the project (not saved yet) lives there.
+    pub fn on(width: u16, height: u16, bench: &Arc<bench::Bench>, name: &str) -> Harness {
+        let mut h = Harness::new(width, height);
+        h.app.can = bench.clone();
+        let dir = std::env::temp_dir().join(format!("cantilever-it-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        h.app.project_path = Some(dir.join("bench.cantilever.toml"));
+        h.scratch = Some(dir);
+        h
+    }
+
+    /// The directory recordings go to (see [`Harness::on`]).
+    pub fn dir(&self) -> &Path {
+        self.scratch.as_deref().expect("a harness made with `on`")
     }
 
     /// A session with the given sample logs loaded.
@@ -64,6 +100,18 @@ impl Harness {
 
     pub fn tick(&mut self, ms: u64) -> &mut Self {
         self.app.tick(Duration::from_millis(ms));
+        self
+    }
+
+    /// Let what goes on in the background go on until `there` holds: for
+    /// what does not end by itself, such as a `sudo` waiting for an answer.
+    pub fn until(&mut self, what: &str, there: impl Fn(&App) -> bool) -> &mut Self {
+        let started = std::time::Instant::now();
+        while !there(&self.app) {
+            assert!(started.elapsed() < Duration::from_secs(20), "waited in vain for {what}\n{}", self.screen());
+            std::thread::sleep(Duration::from_millis(1));
+            self.app.tick(Duration::ZERO);
+        }
         self
     }
 

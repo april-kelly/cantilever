@@ -14,8 +14,10 @@ use super::bits::{GRID_WIDTH, Grid};
 use super::inspector::{layout_text, wrap};
 use super::{block, centered, paint, put};
 use crate::app::App;
+use crate::live::live_request;
 use crate::popup::{
-    Bits, Confirm, FieldValue, Form, FormKind, Info, LineKind, Mark, Merge, Picker, Place, Popup, Prompt, TextEdit,
+    Bits, Confirm, FieldValue, Form, FormKind, Info, LineKind, LiveSetup, Mark, Merge, Picker, Place, Popup, Prompt,
+    SecretPrompt, TextEdit,
 };
 use crate::popup_keys::preview_signal;
 use crate::theme::Theme;
@@ -37,6 +39,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
             Popup::Form(p) => draw_form(frame, app, area, p, active),
             Popup::Bits(p) => draw_bits(frame, app, area, p),
             Popup::Merge(p) => draw_merge(frame, app, area, p),
+            Popup::Secret(p) => draw_secret(frame, app, area, p, active),
         }
     }
     app.popups = popups;
@@ -293,17 +296,63 @@ fn draw_text(frame: &mut Frame, app: &App, area: Rect, t: &TextEdit, active: boo
     put(frame.buffer_mut(), inner.x + 1, y, inner.width.saturating_sub(2), hint, theme.dim());
 }
 
+/// What the live capture dialog says under its fields: how the interface
+/// is set now, and what Enter will do about it. Always `LIVE_NOTES` lines,
+/// so that the dialog keeps its size while it is typed in.
+fn live_preview(theme: &Theme, f: &Form, setup: &LiveSetup, width: usize) -> Vec<(ratatui::style::Style, String)> {
+    let mut lines: Vec<(ratatui::style::Style, String)> = Vec::new();
+    let mut say = |style, text: &str| lines.extend(wrap(text, width).into_iter().map(|l| (style, l)));
+    match setup.interfaces.get(f.choice("iface")) {
+        None => {
+            if let Some(problem) = &setup.problem {
+                say(theme.error(), problem);
+            } else {
+                say(theme.text(), "`ip link` lists no CAN interface. Plug in an adapter and it appears here.");
+            }
+            say(theme.dim(), "A virtual one to try things with: sudo ip link add dev vcan0 type vcan");
+        }
+        Some(iface) => {
+            say(theme.dim(), &format!("now: {}", iface.summary()));
+            match (setup.busy, live_request(f)) {
+                (Some(_), _) => say(theme.warn(), &format!("Setting up {}… (Esc stops waiting)", iface.name)),
+                (None, Err(_)) => {}
+                (None, Ok(request)) if request.steps.is_empty() => {
+                    say(theme.ok(), "Enter starts capturing: it is up and set like this, nothing needs to change.");
+                }
+                (None, Ok(request)) => {
+                    say(theme.text(), "Enter first runs these as root, through sudo where it takes that:");
+                    for step in &request.steps {
+                        say(theme.accent(), &format!("  {step}"));
+                    }
+                }
+            }
+        }
+    }
+    lines.truncate(LIVE_NOTES);
+    lines.resize(LIVE_NOTES, (theme.text(), String::new()));
+    lines
+}
+
+/// Lines the live capture dialog keeps for what it has to say: how the
+/// interface is set, what Enter does, and up to three commands, one of which
+/// may be longer than a line.
+const LIVE_NOTES: usize = 6;
+
 fn draw_form(frame: &mut Frame, app: &App, area: Rect, f: &Form, active: bool) {
     let theme = app.theme;
-    let preview: Vec<String> = match &f.kind {
-        FormKind::Signal { key, .. } => signal_preview(app, f, *key),
+    let w = 84.min(area.width.saturating_sub(4));
+    let preview: Vec<(ratatui::style::Style, String)> = match &f.kind {
+        FormKind::Signal { key, .. } => signal_preview(app, f, *key).into_iter().map(|l| (theme.accent(), l)).collect(),
+        FormKind::Live(setup) => live_preview(&theme, f, setup, w.saturating_sub(4) as usize),
         _ => Vec::new(),
     };
-    let w = 84.min(area.width.saturating_sub(4));
-    let h = (f.fields.len() as u16 + 4 + preview.len() as u16).min(area.height.saturating_sub(1));
+    // What went wrong with a CAN interface takes more words than fit on one line.
+    let message_rows: u16 = if matches!(f.kind, FormKind::Live(_)) { 2 } else { 1 };
+    let below = 1 + message_rows + preview.len() as u16;
+    let h = (f.fields.len() as u16 + 2 + below).min(area.height.saturating_sub(1));
     let inner = frame_box(frame, &theme, area, w, h, &f.title);
     let label_w = 18u16;
-    let rows = inner.height.saturating_sub(2 + preview.len() as u16) as usize;
+    let rows = inner.height.saturating_sub(below) as usize;
     let scroll = if f.cursor >= rows { f.cursor + 1 - rows } else { 0 };
     let mut cursor_pos = None;
     {
@@ -339,20 +388,72 @@ fn draw_form(frame: &mut Frame, app: &App, area: Rect, f: &Form, active: bool) {
                 }
             }
         }
-        let mut y = inner.bottom() - 2 - preview.len() as u16;
-        for line in &preview {
-            put(buf, inner.x + 1, y, inner.width.saturating_sub(2), line, theme.accent());
+        let mut y = inner.bottom().saturating_sub(below);
+        for (style, line) in &preview {
+            put(buf, inner.x + 1, y, inner.width.saturating_sub(2), line, *style);
             y += 1;
         }
         let (text, style) = match &f.error {
             Some(e) => (e.clone(), theme.error()),
             None => (f.fields.get(f.cursor).map(|x| x.hint.to_string()).unwrap_or_default(), theme.dim()),
         };
-        put(buf, inner.x + 1, y, inner.width.saturating_sub(2), &text, style);
-        put(buf, inner.x + 1, y + 1, inner.width.saturating_sub(2), "↑↓ fields · Enter save · Esc cancel", theme.dim());
+        let width = inner.width.saturating_sub(2);
+        for (i, line) in wrap(&text, width as usize).iter().take(message_rows as usize).enumerate() {
+            put(buf, inner.x + 1, y + i as u16, width, line, style);
+        }
+        let y = inner.bottom().saturating_sub(2);
+        let keys = match &f.kind {
+            FormKind::Live(setup) if setup.busy.is_some() => "Esc stops waiting",
+            FormKind::Live(_) => "↑↓ fields · Enter start capturing · Ctrl-r look again · Esc cancel",
+            _ => "↑↓ fields · Enter save · Esc cancel",
+        };
+        put(buf, inner.x + 1, y + 1, inner.width.saturating_sub(2), keys, theme.dim());
     }
     if active && let Some(pos) = cursor_pos {
         frame.set_cursor_position(pos);
+    }
+}
+
+/// Where `sudo` talks to the user: what is about to be run, what `sudo`
+/// said, and what it asks, with the answer as dots.
+fn draw_secret(frame: &mut Frame, app: &App, area: Rect, p: &SecretPrompt, active: bool) {
+    let theme = app.theme;
+    let w = 84.min(area.width.saturating_sub(4));
+    let mut lines = p.lines.clone();
+    if !p.said.is_empty() {
+        // Its own words, as it said them.
+        lines.push((LineKind::Normal, String::new()));
+        lines.extend(p.said.iter().map(|said| (LineKind::Warn, said.clone())));
+    }
+    let lines = wrap_lines(&lines, w.saturating_sub(4) as usize);
+    let h = (lines.len() as u16 + 6).min(area.height.saturating_sub(2));
+    let inner = frame_box(frame, &theme, area, w, h, &p.title);
+    if inner.height < 3 {
+        return;
+    }
+    let body = Rect { height: inner.height - 3, ..inner };
+    draw_lines(frame, &theme, body, &lines, lines.len().saturating_sub(body.height as usize));
+    let buf = frame.buffer_mut();
+    let y = inner.bottom() - 3;
+    let width = inner.width.saturating_sub(2);
+    // The question is sudo's, once it has asked one. Until then a password is what it is likely to want.
+    let question = p.question.as_deref().unwrap_or("Password:");
+    let x = put(buf, inner.x + 1, y, width.saturating_sub(8), question, theme.accent()) + 1;
+    // One dot per character: enough to see that keys arrive, and nothing more.
+    let room = (inner.right().saturating_sub(x + 1)) as usize;
+    let dots: String = "•".repeat(p.input.chars().min(room.saturating_sub(1)));
+    let end = put(buf, x, y, room as u16, &dots, theme.text());
+    let (text, style) = match &p.error {
+        Some(e) => (e.as_str(), theme.error()),
+        None if p.sent => ("sudo has it, and is making sure of it…", theme.warn()),
+        None if p.ready.is_some() => ("sudo gets that as soon as it asks.", theme.warn()),
+        None if p.asked => ("It goes to sudo and nowhere else: it is not kept, shown or written down.", theme.dim()),
+        None => ("sudo has not asked yet. What is typed now waits until it does.", theme.dim()),
+    };
+    put(buf, inner.x + 1, y + 1, width, text, style);
+    put(buf, inner.x + 1, y + 2, width, "Enter give it to sudo · Esc give up", theme.dim());
+    if active {
+        frame.set_cursor_position((end, y));
     }
 }
 

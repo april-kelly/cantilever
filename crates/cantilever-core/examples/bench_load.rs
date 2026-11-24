@@ -2,18 +2,19 @@
 //!
 //! Usage: cargo run --release -p cantilever-core --example bench_load -- [<file>...]
 //!
-//! Per file: parse, full load, random seeks, J1939 analysis, interface split and
-//! log export. Without files, only the synthetic comparison benchmark runs
-//! (5 captures × 2000 IDs).
+//! Per file: parse, full load, random seeks, J1939 analysis, interface split,
+//! log export, and the same frames taken in as a live capture would take them.
+//! Without files, only the synthetic comparison benchmark runs (5 captures ×
+//! 2000 IDs).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cantilever_core::capture::{CaptureBuilder, CaptureId, LoadOptions, parse_file};
+use cantilever_core::capture::{CaptureBuilder, CaptureId, FrameBatch, LoadOptions, parse_file};
 use cantilever_core::compare::{CompareBy, DiffWeights, compare};
 use cantilever_core::frame::MessageKey;
 use cantilever_core::j1939::J1939Analysis;
-use cantilever_core::playback::{Engine, FileSource, FrameSource};
+use cantilever_core::playback::{CaptureSource, Engine, FrameSource};
 use cantilever_core::{Capture, load_capture};
 
 fn ms(d: Duration) -> f64 {
@@ -32,11 +33,16 @@ impl Rng {
     }
 }
 
-fn peak_rss_mb() -> Option<f64> {
+/// A figure of `/proc/self/status`, in MB.
+fn status_mb(field: &str) -> Option<f64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+    let line = status.lines().find(|l| l.starts_with(field))?;
     let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
     Some(kb / 1024.0)
+}
+
+fn peak_rss_mb() -> Option<f64> {
+    status_mb("VmHWM:")
 }
 
 fn bench_file(i: usize, path: &std::path::Path) {
@@ -67,7 +73,7 @@ fn bench_file(i: usize, path: &std::path::Path) {
     }
 
     let cap = Arc::new(cap);
-    let mut engine = Engine::new(vec![Box::new(FileSource::new(cap.clone(), 0)) as Box<dyn FrameSource>]);
+    let mut engine = Engine::new(vec![Box::new(CaptureSource::new(cap.clone(), 0)) as Box<dyn FrameSource>]);
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let (mut total, mut worst) = (Duration::ZERO, Duration::ZERO);
     let n = 2000;
@@ -104,6 +110,49 @@ fn bench_file(i: usize, path: &std::path::Path) {
     let mut sink = CountingSink(0);
     cap.write_log(&mut sink).expect("write");
     println!("  write as log        {:>9.1} ms  ({:.1} MB, to memory)", ms(t.elapsed()), sink.0 as f64 / 1e6);
+
+    bench_live(&cap);
+}
+
+/// The frames of `cap` once more, as a live capture takes them in: a few at
+/// a time, with everything a view may ask for kept up to date after each
+/// batch. Reported are the rate at which frames can arrive and the longest
+/// the capture was busy with one batch, which is time the screen waits.
+fn bench_live(cap: &Capture) {
+    const BATCH: usize = 64;
+    let before = status_mb("VmRSS:");
+    let mut live = Capture::live(CaptureId(1000), "live", "live.log".into(), "can0");
+    let mut batch = FrameBatch::new();
+    let (mut total, mut worst) = (Duration::ZERO, Duration::ZERO);
+    for frames in cap.frames.chunks(BATCH) {
+        batch.clear();
+        for f in frames {
+            batch.push(cap.start_abs_us + f.ts_us, f.key, f.kind, f.flags, f.len, cap.data(f));
+        }
+        let t = Instant::now();
+        live.append(&batch);
+        let dt = t.elapsed();
+        total += dt;
+        worst = worst.max(dt);
+    }
+    assert_eq!(live.frames.len(), cap.frames.len());
+    println!(
+        "  as a live capture   {:>9.1} ms  ({:.1} M frames/s in batches of {BATCH}, {:.2} ms for the slowest)",
+        ms(total),
+        live.frames.len() as f64 / total.as_secs_f64() / 1e6,
+        ms(worst)
+    );
+    // Room to grow into is kept while it grows, and given back when it is stopped.
+    let frames = live.frames.len().max(1) as f64;
+    let per_frame = |from: Option<f64>| {
+        let used = status_mb("VmRSS:")? - from?;
+        Some(format!("{:.0}", used * 1024.0 * 1024.0 / frames))
+    };
+    let growing = per_frame(before);
+    live.seal();
+    if let (Some(growing), Some(stopped)) = (growing, per_frame(before)) {
+        println!("  its memory          {growing:>9} bytes/frame while it grows, {stopped} once stopped");
+    }
 }
 
 struct CountingSink(u64);

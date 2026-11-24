@@ -18,7 +18,7 @@ pub mod undo;
 pub use capture::{Capture, CaptureBuilder, CaptureId, LoadError, LoadOptions, Progress, load_capture};
 pub use filter::{Filter, FilterContext};
 pub use frame::{Frame, FrameKind, KeyMap, KeySet, MessageKey};
-pub use playback::{Engine, FileSource, FrameSource, PlayState};
+pub use playback::{CaptureSource, Engine, FrameSource, PlayState};
 pub use project::{MessageAnnotation, Project, SignalAnnotation};
 pub use stats::{BitMask, MessageStats};
 pub use undo::{Edit, History};

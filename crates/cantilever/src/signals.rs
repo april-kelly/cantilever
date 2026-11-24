@@ -149,8 +149,10 @@ pub struct Plot {
 
 #[derive(Clone, Debug, PartialEq)]
 struct PlotStamp {
-    /// Address of the capture, which is immutable while it lives.
+    /// Address of the capture, which is immutable while it lives, unless it
+    /// is being recorded: then it is as many frames as it has.
     capture: usize,
+    frames: usize,
     key: MessageKey,
     kind: GraphKind,
     columns: usize,
@@ -448,7 +450,15 @@ impl App {
         sources: Vec<LaneSource>,
     ) -> Option<Arc<Plot>> {
         let cap = self.capture(slot)?.clone();
-        let stamp = PlotStamp { capture: Arc::as_ptr(&cap) as usize, key, kind, columns, window, sources };
+        let stamp = PlotStamp {
+            capture: Arc::as_ptr(&cap) as usize,
+            frames: cap.frames.len(),
+            key,
+            kind,
+            columns,
+            window,
+            sources,
+        };
         if let Some(plot) = self.signals.plot.as_ref().filter(|p| p.stamp == stamp) {
             return Some(plot.clone());
         }

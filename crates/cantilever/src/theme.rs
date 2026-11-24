@@ -165,6 +165,11 @@ impl Theme {
         self.fg_pick(Color::Rgb(0x5F, 0xC8, 0x6B), 77, Modifier::empty())
     }
 
+    /// The mark of a capture that is being recorded.
+    pub fn live(&self) -> Style {
+        self.fg_pick(Color::Rgb(0xF0, 0x60, 0x60), 203, Modifier::REVERSED).add_modifier(Modifier::BOLD)
+    }
+
     /// Key names in hints.
     pub fn key(&self) -> Style {
         self.fg_pick(Color::Rgb(0xE6, 0xE6, 0xE6), 254, Modifier::BOLD).add_modifier(Modifier::BOLD)
@@ -281,6 +286,7 @@ mod tests {
             t.error(),
             t.warn(),
             t.ok(),
+            t.live(),
             t.key(),
             t.changed(0.0),
             t.changed(0.4),

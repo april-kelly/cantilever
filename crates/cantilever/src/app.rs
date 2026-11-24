@@ -3,7 +3,8 @@
 //! The UI follows an Elm-like loop: input becomes an action, the action
 //! mutates [`App`], and the views render from it. Captures are parsed on
 //! worker threads and arrive through a channel, as does every other piece of
-//! work that grows with the size of a capture.
+//! work that grows with the size of a capture. A capture that is being
+//! recorded (see [`crate::live`]) grows by what its reader heard on each tick.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -17,14 +18,16 @@ use cantilever_core::compare::{CompareBy, CompareRow, CompareTable, Preset, RowK
 use cantilever_core::filter::{Filter, FilterContext};
 use cantilever_core::frame::MessageKey;
 use cantilever_core::j1939::{J1939Analysis, NameTable};
-use cantilever_core::playback::{Engine, FileSource, FrameSource, PlayState, compute_shifts};
+use cantilever_core::playback::{CaptureSource, Engine, FrameSource, PlayState, compute_shifts};
 use cantilever_core::project::{CaptureRef, Colour, Project, ProjectError, Protocol, autosave_path, project_dir};
 use cantilever_core::undo::{Edit, History};
 use cantilever_core::{Capture, analysis};
+use cantilever_socketcan::{ApplyError, CanHost, CanInterface};
 use ratatui::layout::Rect;
 
 use crate::config::Config;
 use crate::keymap::Keymap;
+use crate::live::{LiveJob, LiveSession};
 use crate::popup::{Confirm, ConfirmAction, LineKind, Popup};
 use crate::rows::{TraceIndex, TraceStamp};
 use crate::signals::SignalsUi;
@@ -161,6 +164,8 @@ pub struct Slot {
     pub selected: bool,
     pub j1939: Option<Arc<J1939Analysis>>,
     pub trace: TraceIndex,
+    /// The reader that is recording the capture, while it is being recorded.
+    pub live: Option<LiveSession>,
 }
 
 impl Slot {
@@ -319,6 +324,13 @@ pub(crate) enum WorkerMsg {
     Split { uid: u64, capture: usize, parts: Vec<Analysed> },
     /// A job without a result of its own finished; the text goes to the status line.
     Finished { result: Result<String, String> },
+    /// `sudo` said something while an attempt to set up a CAN interface waits for it.
+    SudoSaid { ticket: u64, line: String },
+    /// `sudo` waits for an answer to a question of its own before it lets that attempt go on.
+    SudoAsked { ticket: u64, question: String, again: bool },
+    /// An attempt to set up a CAN interface finished: how it went, and how
+    /// the interfaces are set now.
+    Configured { ticket: u64, result: Result<(), ApplyError>, interfaces: Result<Vec<CanInterface>, String> },
 }
 
 /// The whole application.
@@ -341,7 +353,7 @@ pub struct App {
     /// The user chose `current` explicitly; until then the first loaded capture is shown.
     pub current_pinned: bool,
     next_uid: u64,
-    worker_tx: Sender<WorkerMsg>,
+    pub(crate) worker_tx: Sender<WorkerMsg>,
     worker_rx: Receiver<WorkerMsg>,
     /// Background jobs (other than loads) whose result has not arrived yet.
     jobs: usize,
@@ -359,7 +371,7 @@ pub struct App {
     pub sel_key: Option<MessageKey>,
     /// The selection made on the user's behalf; it follows the capture on
     /// display for as long as the user has not chosen another message.
-    auto_sel: Option<MessageKey>,
+    pub(crate) auto_sel: Option<MessageKey>,
     /// Rows marked for bulk tagging.
     pub marked: BTreeSet<MessageKey>,
     pub playback: PlaybackUi,
@@ -380,6 +392,19 @@ pub struct App {
     pub clipboard: Option<String>,
     /// Split multi-interface captures into one capture per interface as they load.
     pub split_on_load: bool,
+    /// The machine's CAN interfaces: where live captures come from.
+    pub can: Arc<dyn CanHost>,
+    /// The interface that was captured from last, which the dialog offers first.
+    pub(crate) last_live_iface: Option<String>,
+    /// Numbers the attempts to set up an interface.
+    pub(crate) live_ticket: u64,
+    /// The attempt that is running.
+    pub(crate) live_job: Option<LiveJob>,
+    /// App clock when the comparison was last refreshed for a growing capture.
+    pub(crate) live_compared: Duration,
+    /// Draw the whole screen anew, not only what changed: something other
+    /// than this program may have written to the terminal.
+    pub repaint: bool,
     pub quit: bool,
 }
 
@@ -448,7 +473,7 @@ impl App {
                 detail: None,
             },
             signals: SignalsUi::default(),
-            inspector: InspectorUi { visible: true, cursor: 0, scroll: 0 },
+            inspector: InspectorUi { visible: false, cursor: 0, scroll: 0 },
             popups: Vec::new(),
             pending_imports: VecDeque::new(),
             status: None,
@@ -458,6 +483,12 @@ impl App {
             last_autosave: Duration::ZERO,
             clipboard: None,
             split_on_load: false,
+            can: Arc::new(cantilever_socketcan::System),
+            last_live_iface: None,
+            live_ticket: 0,
+            live_job: None,
+            live_compared: Duration::ZERO,
+            repaint: false,
             quit: false,
         }
     }
@@ -519,10 +550,10 @@ impl App {
         self.slots.iter().any(|s| matches!(s.state, SlotState::Loading(_)))
     }
 
-    fn new_slot(&mut self, state: SlotState) -> Slot {
+    pub(crate) fn new_slot(&mut self, state: SlotState) -> Slot {
         let uid = self.next_uid;
         self.next_uid += 1;
-        Slot { uid, state, selected: true, j1939: None, trace: TraceIndex::default() }
+        Slot { uid, state, selected: true, j1939: None, trace: TraceIndex::default(), live: None }
     }
 
     fn cache_dir(&self) -> Option<PathBuf> {
@@ -683,6 +714,14 @@ impl App {
 
     /// Re-parse a capture from disk.
     pub fn reload_capture(&mut self, slot: usize) {
+        if self.is_recording(slot) {
+            // The file is still being written, and what it holds is on display already.
+            self.warn(format!(
+                "{} is still being recorded: stop the capture before reading it again",
+                self.label(slot)
+            ));
+            return;
+        }
         if slot < self.slots.len() {
             self.slots[slot].j1939 = None;
             self.slots[slot].trace = TraceIndex::default();
@@ -810,6 +849,19 @@ impl App {
                     }
                     continue;
                 }
+                WorkerMsg::SudoSaid { ticket, line } => {
+                    self.sudo_said(ticket, line);
+                    continue;
+                }
+                WorkerMsg::SudoAsked { ticket, question, again } => {
+                    self.sudo_asked(ticket, question, again);
+                    continue;
+                }
+                WorkerMsg::Configured { ticket, result, interfaces } => {
+                    self.jobs = self.jobs.saturating_sub(1);
+                    self.live_configured(ticket, result, interfaces);
+                    continue;
+                }
             };
             let Some(slot) = self.slot_by_uid(uid) else { continue };
             match result {
@@ -908,7 +960,7 @@ impl App {
             .iter()
             .zip(&shifts)
             .map(|(&s, &shift)| {
-                Box::new(FileSource::new(self.capture(s).unwrap().clone(), shift)) as Box<dyn FrameSource>
+                Box::new(CaptureSource::new(self.capture(s).unwrap().clone(), shift)) as Box<dyn FrameSource>
             })
             .collect();
         self.source_of_slot = vec![None; self.slots.len()];
@@ -1019,11 +1071,17 @@ impl App {
         }
     }
 
-    /// J1939 analysis of a capture, computed on first use.
+    /// J1939 analysis of a capture, computed on first use. That of a capture
+    /// that is being recorded is continued with the frames that have arrived
+    /// since, not begun again.
     pub fn j1939(&mut self, slot: usize) -> Option<Arc<J1939Analysis>> {
-        if self.slots.get(slot)?.j1939.is_none() {
-            let cap = self.capture(slot)?.clone();
-            self.slots[slot].j1939 = Some(Arc::new(J1939Analysis::analyze(&cap)));
+        let cap = self.capture(slot)?.clone();
+        match &mut self.slots[slot].j1939 {
+            Some(analysis) if cap.is_growing() && analysis.scanned() < cap.frames.len() => {
+                Arc::make_mut(analysis).extend(&cap);
+            }
+            Some(_) => {}
+            none => *none = Some(Arc::new(J1939Analysis::analyze(&cap))),
         }
         self.slots[slot].j1939.clone()
     }
@@ -1301,6 +1359,8 @@ impl App {
 
     /// Replace the current session with a project (already parsed).
     pub fn install_project(&mut self, project: Project, path: Option<PathBuf>) {
+        // A capture that is being recorded belongs to the session that ends here: its file is finished first.
+        self.stop_all_live();
         self.project = project;
         self.project_path = path;
         self.dirty = false;
@@ -1413,10 +1473,13 @@ impl App {
 
     // ------------------------------------------------------------------ tick
 
-    /// Advance time: collect loaded captures, move the playhead, autosave.
+    /// Advance time: collect loaded captures and what recordings heard, move
+    /// the playhead, autosave.
     pub fn tick(&mut self, dt: Duration) {
         self.clock += dt;
         self.poll_workers();
+        self.poll_live();
+        self.live_dialog_tick();
         self.engine.tick(dt);
         if self.status.as_ref().is_some_and(|s| self.clock >= s.until) {
             self.status = None;
@@ -1424,9 +1487,10 @@ impl App {
         self.autosave();
     }
 
-    /// Whether the screen changes without input (playback, loading, background work).
+    /// Whether the screen changes without input (playback, loading,
+    /// background work, a capture that is being recorded).
     pub fn animating(&self) -> bool {
-        self.engine.state() == PlayState::Playing || self.is_busy()
+        self.engine.state() == PlayState::Playing || self.is_busy() || self.slots.iter().any(|s| s.live.is_some())
     }
 
     /// Whether captures are loading or background jobs are running.

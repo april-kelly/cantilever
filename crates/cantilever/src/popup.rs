@@ -9,6 +9,7 @@ use cantilever_core::analysis::Suggestion;
 use cantilever_core::frame::MessageKey;
 use cantilever_core::project::{BitSpan, Colour, Confidence};
 use cantilever_dbc::{Imported, MergePlan, Resolution};
+use cantilever_socketcan::{CanInterface, Secret, Step};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32Str};
 use ratatui_textarea::TextArea;
@@ -57,6 +58,8 @@ pub enum ConfirmAction {
     RemoveCapture(u64),
     DeleteTag(String),
     DeleteNode(String),
+    /// End every recording that is in progress.
+    StopLive,
 }
 
 pub struct Confirm {
@@ -323,6 +326,23 @@ impl Field {
     }
 }
 
+/// What the live capture dialog knows besides what its fields say.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct LiveSetup {
+    /// The CAN interfaces found, in the order the Interface field offers them.
+    pub interfaces: Vec<CanInterface>,
+    /// Why none could be looked for, when that failed.
+    pub problem: Option<String>,
+    /// The recording the dialog proposed, to tell a name the user chose from one it did not.
+    pub suggested: String,
+    /// While the interface is being set up in the background: which attempt that is.
+    pub busy: Option<u64>,
+    /// The commands of that attempt, to say what `sudo` is asked to run.
+    pub steps: Vec<Step>,
+    /// App clock when interfaces were last looked for.
+    pub scanned: std::time::Duration,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum FormKind {
     /// Edit signal `index` of `key`, or create one when `index` is `None`.
@@ -334,6 +354,8 @@ pub enum FormKind {
         uid: u64,
     },
     Export,
+    /// Choose and set up a CAN interface to capture from.
+    Live(Box<LiveSetup>),
 }
 
 /// A dialog with several labelled fields.
@@ -412,6 +434,33 @@ pub struct Merge {
     pub cursor: usize,
 }
 
+/// Where `sudo` talks to the user before it sets up an interface: what it
+/// says is shown, and what it asks (a password, as a rule) is typed here.
+pub struct SecretPrompt {
+    pub title: String,
+    /// What is about to happen, above everything else.
+    pub lines: Vec<(LineKind, String)>,
+    /// What `sudo` said last, in its own words; the newest is the last.
+    pub said: Vec<String>,
+    /// What it asked last, in its own words; nothing as long as it has not asked.
+    pub question: Option<String>,
+    /// It waits for an answer right now.
+    pub asked: bool,
+    pub input: Secret,
+    /// An answer given before it asked: handed over when it does.
+    pub ready: Option<Secret>,
+    /// An answer was handed over, and `sudo` has not reacted to it yet.
+    pub sent: bool,
+    pub error: Option<String>,
+    /// The attempt of the live capture dialog this belongs to.
+    pub ticket: u64,
+}
+
+impl SecretPrompt {
+    /// How many lines of what `sudo` said are kept on display.
+    pub const SAID: usize = 3;
+}
+
 pub enum Popup {
     Info(Info),
     Confirm(Confirm),
@@ -421,6 +470,7 @@ pub enum Popup {
     Form(Form),
     Bits(Bits),
     Merge(Box<Merge>),
+    Secret(Box<SecretPrompt>),
 }
 
 impl Popup {

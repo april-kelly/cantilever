@@ -2,8 +2,10 @@
 //! chronological Trace, plus the live values shown in them.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use cantilever_core::Capture;
 use cantilever_core::capture::{KeyCursor, NONE};
@@ -162,9 +164,74 @@ pub struct TraceIndex {
     /// A newer index being built on a worker thread, with its cancel flag.
     /// `list` stays on screen until the replacement arrives.
     pending: Option<(TraceStamp, Arc<AtomicBool>)>,
+    /// For a capture that is still growing: how far `list` has come with it.
+    reach: Reach,
+    /// And a replacement for `list` that is built from the first frame, a
+    /// stretch at a time, when `list` cannot simply be continued.
+    refill: Option<(TraceStamp, Vec<u32>, Reach)>,
+    /// App clock when the last replacement was begun.
+    refilled: Duration,
 }
 
+/// How far a list of trace entries has come with a capture that is growing.
+#[derive(Default)]
+struct Reach {
+    /// Frames of the capture the list accounts for.
+    frames: usize,
+    /// Transport sessions that were complete when it last did.
+    sessions: usize,
+    /// Per dense key id, what the filter's statistics terms said of the
+    /// message when the list was begun (see [`Filter::statistics_verdict`]).
+    verdicts: Vec<u64>,
+}
+
+impl Reach {
+    /// Continue `list` towards the end of the capture, by `budget` frames at most.
+    fn extend(&mut self, list: &mut Vec<u32>, eval: &TraceEval, budget: usize, verdicts: &[u64]) {
+        let frames = eval.cap.frames.len();
+        let mut from = self.frames.min(frames);
+        let sessions = eval.tp.map_or(0, |tp| tp.messages.len());
+        // A session that has completed since makes members of frames that
+        // were entries of their own: those are decided again.
+        if let Some(tp) = eval.tp
+            && let Some(first) = tp.messages[self.sessions.min(sessions)..].iter().map(|m| m.first_frame as usize).min()
+        {
+            from = from.min(first);
+        }
+        let upto = frames.min(from + budget);
+        if from < upto || from < self.frames {
+            list.truncate(list.partition_point(|&i| (i as usize) < from));
+            list.extend(eval.run(from..upto, None).unwrap_or_default());
+        }
+        self.frames = upto;
+        self.sessions = sessions;
+        // Messages that have appeared since are taken as they are now.
+        if self.verdicts.len() < verdicts.len() {
+            self.verdicts.extend_from_slice(&verdicts[self.verdicts.len()..]);
+        }
+    }
+}
+
+/// A list over a growing capture that is not exact any more (statistics the
+/// filter looks at have moved on) is rebuilt at once while that is cheap,
+/// and otherwise no more often than this.
+const REFILL_EVERY: Duration = Duration::from_secs(1);
+
 impl TraceIndex {
+    /// Every frame of the capture.
+    fn whole(stamp: TraceStamp) -> TraceIndex {
+        let mut index = TraceIndex::default();
+        index.stamp = Some(stamp);
+        index
+    }
+
+    /// The frames in `list`.
+    fn listed(stamp: TraceStamp, list: Vec<u32>) -> TraceIndex {
+        let mut index = TraceIndex::whole(stamp);
+        index.list = Some(list);
+        index
+    }
+
     pub fn len(&self, cap: &Capture) -> usize {
         self.list.as_ref().map_or(cap.frames.len(), Vec::len)
     }
@@ -185,9 +252,9 @@ impl TraceIndex {
         }
     }
 
-    /// Whether a replacement is being computed in the background.
+    /// Whether a replacement is being computed.
     pub fn is_pending(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.refill.is_some()
     }
 
     /// Install the result of a background build, unless it has been superseded.
@@ -227,43 +294,82 @@ pub struct TraceJob {
 impl TraceJob {
     /// Matching frame indices in order, or `None` when cancelled.
     pub fn run(&self) -> Option<Vec<u32>> {
-        const CHUNK: usize = 1 << 16;
-        let cap = &*self.cap;
-        let filter = &self.filter;
-        let all = filter.is_all();
-        let frame_level = filter.is_frame_level();
-        let label = self.label.as_str();
-        // Message-level context per key, computed once.
-        let base: Vec<FilterContext> = cap
-            .keys_by_appearance()
+        let annotation = |key: MessageKey| self.annotations.get(&key);
+        let eval = TraceEval {
+            cap: &self.cap,
+            filter: &self.filter,
+            annotation: &annotation,
+            label: &self.label,
+            tp: self.tp.as_deref(),
+        };
+        eval.run(0..self.cap.frames.len(), Some(&self.cancel))
+    }
+}
+
+/// What decides which frames of a capture the Trace lists.
+struct TraceEval<'a> {
+    cap: &'a Capture,
+    filter: &'a Filter,
+    /// The annotation of a message, if it has one.
+    annotation: &'a (dyn Fn(MessageKey) -> Option<&'a MessageAnnotation> + Sync),
+    /// Label of the capture.
+    label: &'a str,
+    /// Transport sessions to show as the messages they carried.
+    tp: Option<&'a J1939Analysis>,
+}
+
+impl<'a> TraceEval<'a> {
+    /// What the filter may know of each message without seeing a frame of
+    /// it, by dense key id.
+    fn contexts(&self) -> Vec<FilterContext<'a>> {
+        let cap = self.cap;
+        cap.keys_by_appearance()
             .iter()
             .map(|&key| {
                 let stats = cap.stats(key);
                 FilterContext {
                     key,
-                    annotation: self.annotations.get(&key),
+                    annotation: (self.annotation)(key),
                     changing: stats.map(|s| !s.is_static()),
                     rate_hz: stats.map(|s| s.rate_hz()),
                     count: stats.map(|s| s.count),
                     dlc: stats.map(|s| s.max_len),
-                    capture: Some(label),
+                    capture: Some(self.label),
                     ..Default::default()
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    /// By dense key id, what the filter's statistics terms say of each message.
+    fn verdicts(&self) -> Vec<u64> {
+        self.contexts().iter().map(|ctx| self.filter.statistics_verdict(ctx)).collect()
+    }
+
+    /// The matching frames among those in `range`, in order; `None` when cancelled.
+    fn run(&self, range: Range<usize>, cancel: Option<&AtomicBool>) -> Option<Vec<u32>> {
+        const CHUNK: usize = 1 << 16;
+        let cap = self.cap;
+        let filter = self.filter;
+        let all = filter.is_all();
+        let frame_level = filter.is_frame_level();
+        let label = self.label;
+        let cancelled = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+        // Message-level context per key, computed once.
+        let base = self.contexts();
         let key_ok: Vec<bool> = base.iter().map(|ctx| filter.matches(ctx)).collect();
-        let tp = self.tp.as_deref();
-        let chunks: Vec<Vec<u32>> = cap
-            .frames
+        let tp = self.tp;
+        let start = range.start;
+        let chunks: Vec<Vec<u32>> = cap.frames[range]
             .par_chunks(CHUNK)
             .enumerate()
             .map(|(chunk, frames)| {
                 let mut list = Vec::new();
-                if self.cancel.load(Ordering::Relaxed) {
+                if cancelled() {
                     return list;
                 }
                 for (offset, f) in frames.iter().enumerate() {
-                    let i = (chunk * CHUNK + offset) as u32;
+                    let i = (start + chunk * CHUNK + offset) as u32;
                     if let Some(tp) = tp {
                         match tp.role(i) {
                             TpRole::Member(_) => continue,
@@ -273,7 +379,7 @@ impl TraceJob {
                                 let iface = [cap.iface_name(f)];
                                 let ctx = FilterContext {
                                     key,
-                                    annotation: self.annotations.get(&key),
+                                    annotation: (self.annotation)(key),
                                     dlc: Some(msg.data.len().min(255) as u8),
                                     data: Some(&msg.data),
                                     ifaces: Some(&iface),
@@ -311,7 +417,7 @@ impl TraceJob {
                 list
             })
             .collect();
-        if self.cancel.load(Ordering::Relaxed) {
+        if cancelled() {
             return None;
         }
         let mut list = Vec::with_capacity(chunks.iter().map(Vec::len).sum());
@@ -483,13 +589,21 @@ impl App {
         let collapse = self.playback.collapse_tp && self.is_j1939();
         let stamp: TraceStamp = (self.filter_gen, collapse);
         let Some(s) = self.slots.get(slot) else { return };
-        if s.trace.stamp == Some(stamp) || s.trace.pending.as_ref().is_some_and(|p| p.0 == stamp) {
+        // An index over a capture that is being recorded is never finished.
+        let growing = s.capture().is_some_and(|c| c.is_growing());
+        if !growing && (s.trace.stamp == Some(stamp) || s.trace.pending.as_ref().is_some_and(|p| p.0 == stamp)) {
             return;
         }
         let Some(cap) = self.capture(slot).cloned() else { return };
         let tp = if collapse { self.j1939(slot).filter(|a| a.has_transport()) } else { None };
         if self.filter.is_all() && tp.is_none() {
-            self.slots[slot].trace = TraceIndex { stamp: Some(stamp), list: None, pending: None };
+            if self.slots[slot].trace.stamp != Some(stamp) || self.slots[slot].trace.list.is_some() {
+                self.slots[slot].trace = TraceIndex::whole(stamp);
+            }
+            return;
+        }
+        if growing {
+            self.extend_trace(slot, &cap, stamp, tp.as_deref());
             return;
         }
         let mut annotations = HashMap::new();
@@ -510,7 +624,7 @@ impl App {
         };
         if job.cap.frames.len() <= self.sync_limit {
             let list = job.run().unwrap_or_default();
-            self.slots[slot].trace = TraceIndex { stamp: Some(stamp), list: Some(list), pending: None };
+            self.slots[slot].trace = TraceIndex::listed(stamp, list);
             return;
         }
         let uid = self.slots[slot].uid;
@@ -523,6 +637,46 @@ impl App {
             stamp,
             list: job.run(),
         });
+    }
+
+    /// Keep the trace index of a capture that is being recorded up with it.
+    ///
+    /// Its list is continued by the frames that have arrived: never scanned
+    /// again from the start for that, and never handed to a worker thread,
+    /// which would hold on to a capture that is about to grow. Where a list
+    /// cannot be continued (the filter is another, or looks at statistics
+    /// that have moved on) a new one is built from the first frame, a
+    /// stretch per call, and takes its place when it has caught up.
+    fn extend_trace(&mut self, slot: usize, cap: &Capture, stamp: TraceStamp, tp: Option<&J1939Analysis>) {
+        let project = &self.project;
+        let annotation = |key: MessageKey| project.annotation(key);
+        let label = project.captures.get(slot).map_or("?", |c| c.label.as_str());
+        let eval = TraceEval { cap, filter: &self.filter, annotation: &annotation, label, tp };
+        let verdicts = if self.filter.uses_statistics() { eval.verdicts() } else { Vec::new() };
+        let (frames, budget, now) = (cap.frames.len(), self.sync_limit.max(1), self.clock);
+        let trace = &mut self.slots[slot].trace;
+
+        let current = trace.stamp == Some(stamp) && trace.list.is_some();
+        let moved_on = current && trace.reach.verdicts.iter().zip(&verdicts).any(|(was, is)| was != is);
+        if trace.refill.as_ref().is_some_and(|refill| refill.0 != stamp) {
+            trace.refill = None;
+        }
+        let may_begin = !current || frames <= budget || now.saturating_sub(trace.refilled) >= REFILL_EVERY;
+        if (!current || moved_on) && trace.refill.is_none() && may_begin {
+            trace.refill = Some((stamp, Vec::new(), Reach { verdicts: verdicts.clone(), ..Default::default() }));
+            trace.refilled = now;
+        }
+        if current && let Some(list) = &mut trace.list {
+            trace.reach.extend(list, &eval, budget, &verdicts);
+        }
+        if let Some((_, list, reach)) = &mut trace.refill {
+            reach.extend(list, &eval, budget, &verdicts);
+            if reach.frames == frames
+                && let Some((stamp, list, reach)) = trace.refill.take()
+            {
+                (trace.stamp, trace.list, trace.reach) = (Some(stamp), Some(list), reach);
+            }
+        }
     }
 
     /// Timeline time of a trace entry.

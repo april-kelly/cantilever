@@ -426,6 +426,49 @@ impl Filter {
             Some(e) => eval(e, ctx).unwrap_or(true),
         }
     }
+
+    /// Whether the filter looks at statistics of a message (`changing`,
+    /// `static`, `rate`, `count`, `dlc`): figures that are not final while a
+    /// capture is still being recorded.
+    pub fn uses_statistics(&self) -> bool {
+        let mut any = false;
+        self.statistics_terms(&mut |_| any = true);
+        any
+    }
+
+    /// What the terms that look at statistics say about the message in
+    /// `ctx`. For as long as this is unchanged, the filter decides every
+    /// frame of the message the way it did before, whatever else the
+    /// statistics have become.
+    pub fn statistics_verdict(&self, ctx: &FilterContext) -> u64 {
+        let mut verdict = 0u64;
+        self.statistics_terms(&mut |term| {
+            let outcome = match eval_term(term, ctx) {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            };
+            verdict = verdict.rotate_left(2) ^ outcome;
+        });
+        verdict
+    }
+
+    /// Visit the terms that look at statistics, in the order they were written.
+    fn statistics_terms(&self, visit: &mut dyn FnMut(&Term)) {
+        fn walk(e: &Expr, visit: &mut dyn FnMut(&Term)) {
+            match e {
+                Expr::Or(v) | Expr::And(v) => v.iter().for_each(|e| walk(e, visit)),
+                Expr::Not(inner) => walk(inner, visit),
+                Expr::Term(t @ (Term::Changing | Term::Static | Term::Rate(..) | Term::Count(..) | Term::Dlc(..))) => {
+                    visit(t)
+                }
+                Expr::Term(_) => {}
+            }
+        }
+        if let Some(e) = &self.expr {
+            walk(e, visit);
+        }
+    }
 }
 
 fn eval(e: &Expr, ctx: &FilterContext) -> Option<bool> {
@@ -628,6 +671,36 @@ mod tests {
         assert!(Filter::parse("data[1]&0x80").unwrap().is_frame_level());
         assert!(Filter::parse("tag:a | (iface:can0 named)").unwrap().is_frame_level());
         assert!(!Filter::parse("tag:a rate>1").unwrap().is_frame_level());
+    }
+
+    #[test]
+    fn statistics_terms_are_told_apart() {
+        for expr in ["changing", "-static", "tag:a | (rate>1 named)", "count<100 data[0]=1", "!dlc:8"] {
+            assert!(Filter::parse(expr).unwrap().uses_statistics(), "{expr}");
+        }
+        for expr in ["", "id:100-1FF tag:a", "data[0]&1 | iface:can0", "pgn:0xFEF1 \"rate\"", "named ext fd"] {
+            let f = Filter::parse(expr).unwrap();
+            assert!(!f.uses_statistics(), "{expr}");
+            assert_eq!(f.statistics_verdict(&FilterContext { count: Some(5), ..Default::default() }), 0);
+        }
+        // The verdict follows the outcome of each such term, not the figures behind it.
+        let f = Filter::parse("changing | (rate>10 data[0]=1) count<100").unwrap();
+        let ctx = |changing: bool, rate: f64, count: u64| FilterContext {
+            changing: Some(changing),
+            rate_hz: Some(rate),
+            count: Some(count),
+            ..Default::default()
+        };
+        let base = f.statistics_verdict(&ctx(false, 5.0, 10));
+        assert_eq!(f.statistics_verdict(&ctx(false, 9.9, 99)), base);
+        let mut seen = vec![base];
+        for other in [ctx(true, 5.0, 10), ctx(false, 10.5, 10), ctx(false, 5.0, 100), ctx(true, 50.0, 500)] {
+            let verdict = f.statistics_verdict(&other);
+            assert!(!seen.contains(&verdict), "{other:?}");
+            seen.push(verdict);
+        }
+        // Statistics that are not known are an outcome of their own.
+        assert!(!seen.contains(&f.statistics_verdict(&FilterContext::default())));
     }
 
     #[test]

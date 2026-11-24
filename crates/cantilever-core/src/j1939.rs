@@ -203,8 +203,24 @@ pub struct J1939Analysis {
     roles: Vec<(u32, u32, bool)>,
     /// Sessions that were started but never completed.
     pub incomplete_sessions: u32,
+    /// Where a scan that is [continued](Self::extend) picks up.
+    scan: Scan,
 }
 
+/// What a scan knows at the frame it has reached.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Scan {
+    /// Frames examined so far.
+    frames: usize,
+    /// Open sessions keyed by (sender, receiver).
+    open: BTreeMap<(u8, u8), Session>,
+    /// Most recently completed session per (sender, receiver), awaiting its EndOfMsgACK.
+    done: BTreeMap<(u8, u8), u32>,
+    /// Sessions that were replaced or aborted before they completed.
+    abandoned: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct Session {
     pgn: u32,
     size: usize,
@@ -222,12 +238,27 @@ impl J1939Analysis {
     /// Scan a capture for address claims and transport-protocol sessions.
     pub fn analyze(capture: &Capture) -> J1939Analysis {
         let mut out = J1939Analysis::default();
-        // Open sessions keyed by (sender, receiver).
-        let mut open: BTreeMap<(u8, u8), Session> = BTreeMap::new();
-        // Most recently completed session per (sender, receiver), awaiting its EndOfMsgACK.
-        let mut done: BTreeMap<(u8, u8), u32> = BTreeMap::new();
+        out.extend(capture);
+        out
+    }
 
-        for (i, f) in capture.frames.iter().enumerate() {
+    /// How many frames of the capture have been scanned.
+    pub fn scanned(&self) -> usize {
+        self.scan.frames
+    }
+
+    /// Scan the frames `capture` has gained since it was last scanned; the
+    /// result is what scanning all of it at once gives. Returns the index of
+    /// the first frame whose [`role`](Self::role) is not what it was (a
+    /// session that completes makes members of frames seen long before), or
+    /// the number of frames when no role changed.
+    pub fn extend(&mut self, capture: &Capture) -> usize {
+        let from = self.scan.frames.min(capture.frames.len());
+        let out = self;
+        let Scan { open, done, abandoned, .. } = &mut out.scan;
+        let mut roles: Vec<(u32, u32, bool)> = Vec::new();
+
+        for (i, f) in capture.frames.iter().enumerate().skip(from) {
             if !f.key.extended || f.kind != FrameKind::Data {
                 continue;
             }
@@ -249,7 +280,7 @@ impl J1939Analysis {
                             let packets = data[3] as usize;
                             let pgn = data[5] as u32 | (data[6] as u32) << 8 | (data[7] as u32) << 16;
                             if open.remove(&(id.sa, da)).is_some() {
-                                out.incomplete_sessions += 1;
+                                *abandoned += 1;
                             }
                             done.remove(&(id.sa, da));
                             if packets == 0 || size == 0 || size > packets * 7 {
@@ -279,14 +310,14 @@ impl J1939Analysis {
                         }
                         19 => {
                             if let Some(msg) = done.remove(&(da, id.sa)) {
-                                out.roles.push((i as u32, msg, false));
+                                roles.push((i as u32, msg, false));
                                 out.messages[msg as usize].frame_count += 1;
                             }
                         }
                         255 => {
                             for key in [(id.sa, da), (da, id.sa)] {
                                 if open.remove(&key).is_some() {
-                                    out.incomplete_sessions += 1;
+                                    *abandoned += 1;
                                 }
                             }
                         }
@@ -313,7 +344,7 @@ impl J1939Analysis {
                         s.data.truncate(s.size);
                         let msg = out.messages.len() as u32;
                         for &m in &s.members {
-                            out.roles.push((m, msg, m == i as u32));
+                            roles.push((m, msg, m == i as u32));
                         }
                         out.messages.push(TpMessage {
                             pgn: s.pgn,
@@ -335,10 +366,17 @@ impl J1939Analysis {
                 _ => {}
             }
         }
-        out.incomplete_sessions += open.len() as u32;
-        out.roles.sort_unstable();
-        out.roles.dedup_by_key(|r| r.0);
-        out
+        out.incomplete_sessions = *abandoned + open.len() as u32;
+        out.scan.frames = capture.frames.len();
+        // Only the roles from the earliest new one on can be affected: put
+        // those back in order together with the new ones.
+        let Some(earliest) = roles.iter().map(|r| r.0).min() else { return capture.frames.len() };
+        let at = out.roles.partition_point(|r| r.0 < earliest);
+        roles.extend(out.roles.drain(at..));
+        roles.sort_unstable();
+        roles.dedup_by_key(|r| r.0);
+        out.roles.extend(roles);
+        earliest as usize
     }
 
     /// Role of the frame at `index`.
@@ -868,6 +906,95 @@ mod tests {
         edit.apply(&mut p, false);
         assert!(p.annotation(same_a).is_none() && p.annotation(same_b).is_none());
         assert!(apply_to_pgn(&p, MessageKey::extended(0x18FEF300), &[same_a]).is_none());
+    }
+
+    /// Many senders in overlapping, restarted, aborted and acknowledged
+    /// sessions, with other traffic in between.
+    fn busy_transport() -> Capture {
+        let mut b = CaptureBuilder::new();
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        // Per sender: packets of its session still to send.
+        let mut sending: [(u8, u8, u8); 4] = [(0, 0, 0); 4];
+        for t in 0..1500u64 {
+            let ts = t * 500;
+            let sa = next(4) as u8;
+            let (total, sent, da) = &mut sending[sa as usize];
+            match next(10) {
+                0 => {
+                    // A new session, whether or not the last one finished.
+                    *total = 1 + next(4) as u8;
+                    *sent = 0;
+                    *da = if next(2) == 0 { 0xFF } else { 0x20 + next(2) as u8 };
+                    let control = if *da == 0xFF { 32 } else { 16 };
+                    let size = *total as u16 * 7 - next(7) as u16;
+                    let [lo, hi] = size.to_le_bytes();
+                    b.data(ts, tp_id(PGN_TP_CM, *da, sa), &[control, lo, hi, *total, 0xFF, 0xCA, 0xFE, 0x00]);
+                }
+                1 if *da != 0xFF && *total > 0 => {
+                    // The receiver speaks: clear to send, acknowledge, or abort.
+                    let control = [17, 19, 19, 255][next(4) as usize];
+                    b.data(ts, tp_id(PGN_TP_CM, sa, *da), &[control, 1, 1, 0xFF, 0xFF, 0xCA, 0xFE, 0x00]);
+                }
+                2..=6 if *sent < *total => {
+                    *sent += 1;
+                    // Now and then a packet is repeated or out of range.
+                    let seq = if next(12) == 0 { next(8) as u8 } else { *sent };
+                    b.data(ts, tp_id(PGN_TP_DT, *da, sa), &[seq, t as u8, 2, 3, 4, 5, 6, 7]);
+                }
+                7 => {
+                    b.data(ts, tp_id(PGN_ADDRESS_CLAIM, 0xFF, sa), &[t as u8, 2, 3, 4, 5, 6, 7, 0x80]);
+                }
+                _ => {
+                    b.data(ts, MessageKey::extended(0x18FE_F100 + sa as u32), &[t as u8; 8]);
+                }
+            }
+        }
+        b.build(CaptureId(4), "busy")
+    }
+
+    #[test]
+    fn a_scan_that_is_continued_equals_a_scan_of_everything() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/j1939.log");
+        let sample = crate::capture::load_capture(&path, CaptureId(1), &Default::default(), None).unwrap();
+        let busy = busy_transport();
+        let whole = J1939Analysis::analyze(&busy);
+        assert!(whole.messages.len() > 20 && whole.incomplete_sessions > 5, "{whole:?}");
+        assert!(whole.messages.iter().any(|m| m.bam) && whole.messages.iter().any(|m| !m.bam));
+
+        for full in [&sample, &busy] {
+            for chunk in [1usize, 2, 5, 13, 400] {
+                let mut live = Capture::live(full.id, &full.label, full.path.clone(), "can0");
+                let mut scan = J1939Analysis::default();
+                let mut batch = crate::capture::FrameBatch::new();
+                for frames in full.frames.chunks(chunk) {
+                    batch.clear();
+                    for f in frames {
+                        batch.push(full.start_abs_us + f.ts_us, f.key, f.kind, f.flags, f.len, full.data(f));
+                    }
+                    live.append(&batch);
+                    let before: Vec<TpRole> = (0..live.frames.len() as u32).map(|i| scan.role(i)).collect();
+                    let changed = scan.extend(&live);
+                    assert_eq!(scan, J1939Analysis::analyze(&live), "after {} frames", live.frames.len());
+                    assert_eq!(scan.scanned(), live.frames.len());
+                    // Nothing before the frame it names has a new role, and that frame does.
+                    for (i, role) in before.iter().enumerate().take(changed) {
+                        assert_eq!(scan.role(i as u32), *role, "frame {i}, chunk {chunk}");
+                    }
+                    if changed < live.frames.len() {
+                        assert_ne!(scan.role(changed as u32), before[changed]);
+                    }
+                    // Nothing new, nothing changes.
+                    assert_eq!(scan.extend(&live), live.frames.len());
+                }
+                assert_eq!(scan, J1939Analysis::analyze(full));
+            }
+        }
     }
 
     #[test]

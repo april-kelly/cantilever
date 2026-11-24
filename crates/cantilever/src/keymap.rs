@@ -53,6 +53,7 @@ actions! {
     FocusNext => "focus-next", "Focus the next pane";
     FocusPrev => "focus-prev", "Focus the previous pane";
     Open => "open", "Open captures or a project, or import a DBC";
+    Live => "live", "Capture live from a CAN interface, or stop capturing";
     Export => "export", "Export DBC";
     Filter => "filter", "Edit the filter";
     Command => "command", "Open the command line";
@@ -315,6 +316,7 @@ const DEFAULTS: &[(Context, &str, Action)] = {
         (Global, "tab", FocusNext),
         (Global, "backtab", FocusPrev),
         (Global, "o", Open),
+        (Global, "L", Live),
         (Global, "E", Export),
         (Global, "/", Filter),
         (Global, ":", Command),
