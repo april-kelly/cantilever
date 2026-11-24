@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                                         project: untitled*  J1939
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                             project: untitled*  J1939
  Capture: ● j1939   filter: pgn:0xFECA | pgn:0xD300 | pgn:0xF004
 ┏ Trace · 42/42 · following ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃  Time     Δ same ID Iface ID       PGN   SA DA P Name                 DLC Data                    Decoded                      ┃

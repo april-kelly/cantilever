@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                       ● LIVE vcan0  project: bench*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals           ● LIVE vcan0  project: bench*
  Capture: ● vcan0 LIVE
 ┌ 0x1A0 · 4 bytes · payload at 00:02.990 · 150 frames · 50.0 Hz ───────────────────────────────────┐
 │ byte  0  01    1  5A    2  00    3  95                                                           │

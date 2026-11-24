@@ -1,0 +1,38 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
+ C┏ Help ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓─┐
+┌ ┃  General  Capture  Playback  Annotate  Compare  Signals  Filter  Commands                                        ┃ │
+│ ┃ / search all tabs                                                                                                ┃ │
+│ ┃                                                                                                                  ┃ │
+│ ┃ Getting captures (from every view)                       Capture view: the CAN interfaces                        ┃ │
+│ ┃ o       Open capture files (also a project, or DBC       Enter          Capture from the interface under the     ┃ │
+│ ┃         files to import)                                                cursor, or stop the capture that is      ┃ │
+│ ┃ L       Capture live from a CAN interface, or stop                      recorded from it                         ┃ │
+│ ┃         capturing                                        Esc            Back to the captures                     ┃ │
+│ ┃ 0       The Capture view: the captures there are, and                                                            ┃ │
+│ ┃         the CAN interfaces                               Live capture dialog                                     ┃ │
+│ ┃ C       Choose and manage captures                       ← →            Another interface, on the first field    ┃ │
+│ ┃                                                          ↑ ↓            The fields: bitrate, sample point,       ┃ │
+│ ┃ Capture view: the capture under the cursor                              listen only, CAN FD, the file to record  ┃ │
+│ ┃ Enter   Show it in Playback                                             to                                       ┃ │
+│ ┃ Space   Take the capture in or out of Stacked and        Enter          Set the interface up if it needs it      ┃ │
+│ ┃         Merged                                                          (through sudo where that takes root),    ┃ │
+│ ┃ e       Label, colour, time offset and bitrate of the                   and start                                ┃ │
+│ ┃         capture                                          Ctrl-r / F5    Look at the interfaces again             ┃ │
+│ ┃ *       Make this capture the reference                  Esc            Cancel, or stop waiting for the set-up   ┃ │
+│ ┃ r       Read the capture from its file again                                                                     ┃ │
+│ ┃ R       Point the capture at a file that has moved       Capture list (the dialog)                               ┃ │
+│ ┃ s       Split the capture into one per interface         Enter / Space  Show the capture / take it in or out of  ┃ │
+│ ┃ i       Show its malformed lines, or why it did not                     Stacked and Merged                       ┃ │
+│ ┃         load                                             a / l          Add files / capture live                 ┃ │
+│ ┃ w       Write the capture to a candump log               e / c          Settings / colour                        ┃ │
+│ ┃ d Del   Remove the capture from the project              r / R          Reload / relocate                        ┃ │
+│ ┃                                                          s / *          Split by interface / make it the         ┃ │
+└─┃ Capture view: all of them                                               reference                                ┃ │
+┌ ┃ c       Cycle Single / Stacked / Merged                  i / w          What went wrong reading it / write it    ┃ │
+│ ┃ ← → tabs · ↑↓ PgUp PgDn scroll · / search · Esc close                                                 1–26 of 31 ┃ │
+└─┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛─┘
+ Space play/pause  ] faster  → seek  . step  v trace  t tag  n name  d describe  B bits  / filter  ? help

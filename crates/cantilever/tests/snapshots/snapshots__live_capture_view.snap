@@ -1,0 +1,34 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals           ● LIVE vcan0  project: bench*
+ Capture: ● vcan0 LIVE   timeline: every capture starts at 0           1 capture · 1 being recorded
+┌ Captures · 1 ────────────────────────────────────────────────────────────────────────────────────┐
+│  #     Capture     State        Frames  IDs Length      Bitrate       Offset     File            │
+│  1 [x] ● vcan0     LIVE            480    3 00:02.990   —                        vcan0.log       │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ vcan0 ───────────────────────────────────────────────────────────────────────────────────────────┐
+│ File      vcan0.log                                                                              │
+│ Recording from vcan0 since 2023-11-14 22:13:20 UTC                                               │
+│ Frames    480 in 00:02.990 · 480 data, 0 remote, 0 error · 3 IDs · 161 frames/s                  │
+│ Bus       vcan0 · bitrate not set (e sets it, for the bus load)                                  │
+│ Timeline  starts at 00:00.000 · takes part in Stacked and Merged                                 │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+┏ CAN interfaces ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃  vcan0  vcan · up · nothing to set                                                ● LIVE → vcan0 ┃
+┃                                                                                                  ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ Enter stop capturing it  Tab captures  o open files  1 playback  ? help

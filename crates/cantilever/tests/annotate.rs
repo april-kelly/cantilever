@@ -144,7 +144,7 @@ fn describing_with_confidence() {
     assert_eq!(m.description.as_deref(), Some("Changes when the pedal is pressed.\nByte 3 unknown. 1234"));
     assert_eq!(m.confidence, Confidence::Likely);
     let s = h.screen();
-    assert!(s.contains("confidence: Likely") && s.contains("Changes when the pedal is"), "{s}");
+    assert!(s.contains("confidence: Likely") && s.contains("description: Changes when the"), "{s}");
 
     // Tab moves to the confidence row where plain digits work; Enter saves from there.
     h.keys("d tab 4 enter");
@@ -354,6 +354,189 @@ fn inspector_edits_signals_and_notes() {
     assert_eq!(h.app.project.annotation(BRAKE).unwrap().signals.len(), 2);
     h.keys("esc");
     assert_eq!(h.app.focus, Focus::Main(0));
+}
+
+/// The rows of the Inspector, without its border.
+fn inspector(h: &mut Harness) -> Vec<String> {
+    let screen = h.screen();
+    let at = screen.lines().position(|l| l.contains(" Inspector ")).unwrap_or_else(|| panic!("no Inspector\n{screen}"));
+    // The panel is the last thing on its rows: between its two borders.
+    let rows = screen.lines().skip(at + 1).filter_map(|l| {
+        let mut ends = l.rmatch_indices(['│', '┃']);
+        let (close, open) = (ends.next()?.0, ends.next()?.0);
+        Some(l[open..close].chars().skip(1).collect::<String>().trim_end().to_string())
+    });
+    rows.collect()
+}
+
+#[test]
+fn inspector_shows_and_edits_tags_and_description() {
+    let mut h = brake_capture();
+    // Both fields are there before they say anything, where they can be gone to.
+    let rows = inspector(&mut h);
+    assert_eq!(&rows[..3], [" 0x1A0 (unnamed)", "   tags: (none)", "   description: (none)"], "{rows:#?}");
+    // Enter goes to the Inspector: with nothing to edit below them, the cursor starts on the tags.
+    h.keys("enter");
+    assert_eq!(h.app.focus, Focus::Inspector);
+    assert_eq!(inspector(&mut h)[1], " ▸ tags: (none)");
+    assert!(h.screen().lines().last().unwrap().contains("Enter choose tags"), "{}", h.screen());
+    // Enter on them chooses tags, for the message the Inspector shows.
+    h.keys("enter");
+    assert!(h.screen().contains("Tag 0x1A0"), "{}", h.screen());
+    h.text("brake").keys("enter");
+    assert_eq!(inspector(&mut h)[1], " ▸ tags: brake");
+    h.keys("enter").text("pedal").keys("enter");
+    assert_eq!(inspector(&mut h)[1], " ▸ tags: brake pedal");
+    assert_eq!(h.app.focus, Focus::Inspector, "the dialog gives the focus back");
+
+    // The description is the next field: Enter writes it.
+    h.keys("down");
+    assert_eq!(inspector(&mut h)[2], " ▸ description: (none)");
+    assert!(h.screen().lines().last().unwrap().contains("Enter edit the description"), "{}", h.screen());
+    h.keys("enter");
+    assert!(h.screen().contains("Describe 0x1A0"), "{}", h.screen());
+    h.text("Changes when the pedal is pressed.").keys("enter").text("Byte 3 unknown.").keys("alt-3 ctrl-s");
+    let m = h.app.project.annotation(BRAKE).unwrap();
+    assert_eq!(m.description.as_deref(), Some("Changes when the pedal is pressed.\nByte 3 unknown."));
+    // It is shown in full under its label, however long, the cursor on all of it.
+    let rows = inspector(&mut h);
+    assert_eq!(
+        &rows[2..6],
+        [" ▸ description: Changes when the", "     pedal is pressed.", "     Byte 3 unknown.", "   confidence: Likely",],
+        "{rows:#?}"
+    );
+    // Enter again edits what is there.
+    h.keys("enter").text(" Really.").keys("ctrl-s");
+    assert!(h.app.project.annotation(BRAKE).unwrap().description.as_deref().unwrap().ends_with("unknown. Really."));
+    // d and t do the same from either field, and n names the message.
+    h.keys("up d");
+    assert!(h.screen().contains("Describe 0x1A0"), "{}", h.screen());
+    h.keys("esc down t");
+    assert!(h.screen().contains("Tag 0x1A0"), "{}", h.screen());
+    h.keys("esc n").text("BrakeStatus").keys("enter");
+    assert_eq!(inspector(&mut h)[0], " 0x1A0 BrakeStatus");
+
+    // x removes what the cursor is on: the description, or the tags from the message.
+    h.keys("x");
+    assert_eq!(h.app.project.annotation(BRAKE).unwrap().description, None);
+    assert_eq!(h.status(), "Removed the description of 0x1A0 (u undoes)");
+    assert_eq!(inspector(&mut h)[2], " ▸ description: (none)");
+    h.keys("x");
+    assert_eq!(h.status(), "This message has no description");
+    h.keys("up delete");
+    assert!(h.app.project.annotation(BRAKE).unwrap().tags.is_empty());
+    assert_eq!(h.status(), "Removed 2 tags from 0x1A0: brake, pedal (u undoes)");
+    assert!(h.app.project.tag("brake").is_some() && h.app.project.tag("pedal").is_some(), "the tags themselves stay");
+    h.keys("x");
+    assert_eq!(h.status(), "This message carries no tags");
+    // Each of these is one step to undo.
+    h.keys("u");
+    assert_eq!(h.app.project.annotation(BRAKE).unwrap().tags.len(), 2);
+    assert_eq!(h.status(), "Undid: remove tags");
+    h.keys("u");
+    assert!(h.app.project.annotation(BRAKE).unwrap().description.is_some());
+    assert_eq!(h.status(), "Undid: remove description");
+    h.command("tag pedal");
+    h.keys("x");
+    assert_eq!(h.status(), "Removed the tag `brake` from 0x1A0 (u undoes)");
+
+    // With signals the cursor starts on the first of them, as it always did; the fields are above it.
+    h.keys("esc S ctrl-u").text("A").keys("enter enter");
+    let rows = inspector(&mut h);
+    assert!(rows.contains(&" ▸ A 0|8@1+".to_string()), "{rows:#?}");
+    // There t and d are the signal's.
+    h.keys("t");
+    assert!(h.screen().contains("Tag signal"), "{}", h.screen());
+    h.keys("esc up");
+    assert!(inspector(&mut h)[2].starts_with(" ▸ description: Changes"), "{:#?}", inspector(&mut h));
+    h.keys("up up");
+    assert_eq!(inspector(&mut h)[1], " ▸ tags: (none)", "no further than the first field");
+    // Another message has fields of its own: the cursor starts over.
+    h.keys("esc up enter");
+    assert_eq!(h.app.sel_key, Some(ENGINE));
+    assert_eq!(inspector(&mut h)[..2], [" 0x0C9 (unnamed)", " ▸ tags: (none)"]);
+    // Marked rows are for tagging many messages at once; in the Inspector the tags are those of the one it shows.
+    h.keys("esc V V enter enter");
+    assert!(h.screen().contains("Tag 0x2F0"), "{}", h.screen());
+    h.keys("esc esc t");
+    assert!(h.screen().contains("Tag 2 messages"), "{}", h.screen());
+    h.keys("esc esc");
+
+    // Many tags and a long description are wrapped to the panel, not cut off.
+    h.app.sel_key = Some(BRAKE);
+    for tag in ["powertrain", "unknown-periodic", "todo", "chassis", "checked-twice"] {
+        h.command(&format!("tag {tag}"));
+    }
+    let rows = inspector(&mut h);
+    let tags: Vec<&String> = rows.iter().skip(1).take_while(|r| !r.contains("description:")).collect();
+    assert!(tags.len() > 1 && tags.iter().all(|r| r.chars().count() <= 36), "{tags:#?}");
+    let all = tags.iter().map(|r| r.trim().trim_start_matches("tags: ")).collect::<Vec<_>>().join(" ");
+    assert_eq!(all, "chassis checked-twice powertrain todo unknown-periodic");
+}
+
+#[test]
+fn tags_are_deleted_where_they_are_chosen() {
+    let mut h = brake_capture();
+    // A tag that was mistyped is on the message and in the project.
+    h.keys("t").text("brkae").keys("enter t").text("brake").keys("enter");
+    h.app.sel_key = Some(ENGINE);
+    h.keys("t").text("brake").keys("enter");
+    h.app.sel_key = Some(BRAKE);
+    assert_eq!(h.app.project.tags.len(), 2);
+    // Del in the list of tags deletes the one under the cursor, after saying what that takes along.
+    h.keys("t");
+    let s = h.screen();
+    assert!(s.contains("[x] ● brkae") && s.contains("Del deletes the tag under the cursor from the project"), "{s}");
+    h.keys("delete");
+    let s = h.screen();
+    assert!(s.contains("Delete the tag `brkae` and remove it from 1 place?") && s.contains("[y] delete"), "{s}");
+    // Esc keeps it.
+    h.keys("esc");
+    assert!(h.app.project.tag("brkae").is_some() && h.app.popups.len() == 1);
+    h.keys("delete y");
+    assert!(h.app.project.tag("brkae").is_none());
+    assert_eq!(h.status(), "Deleted the tag `brkae` and removed it from 1 place");
+    assert!(!h.app.project.annotation(BRAKE).unwrap().tags.contains("brkae"));
+    // The list is still open, without it, and what was ticked in it is as it was.
+    let s = h.screen();
+    assert!(s.contains("Tag 0x1A0") && s.contains("[x] ● brake") && !s.contains("● brkae"), "{s}");
+    // Applying the list does not bring the tag back.
+    h.keys("enter");
+    assert!(h.app.popups.is_empty() && h.app.project.tag("brkae").is_none());
+    assert_eq!(h.app.project.annotation(BRAKE).unwrap().tags.len(), 1);
+
+    // A tag in use elsewhere is removed from everything that carries it, and says from how much.
+    h.keys("t delete");
+    assert!(h.screen().contains("Delete the tag `brake` and remove it from 2 places?"), "{}", h.screen());
+    h.keys("y esc");
+    assert!(h.app.project.tags.is_empty() && h.app.project.messages.is_empty());
+    assert_eq!(h.status(), "Deleted the tag `brake` and removed it from 2 places");
+    // Deleting is one step to undo, and undoing brings back every use.
+    h.keys("u");
+    assert_eq!(h.app.project.tag_usage("brake"), 2);
+    assert_eq!(h.status(), "Undid: delete tag");
+    // A tag nothing carries any more is said to be so.
+    h.keys("t space enter");
+    h.app.sel_key = Some(ENGINE);
+    h.keys("t space enter");
+    assert_eq!(h.app.project.tag_usage("brake"), 0);
+    h.keys("t delete");
+    assert!(h.screen().contains("Delete the tag `brake`? No message or signal carries it."), "{}", h.screen());
+    h.keys("y");
+    assert_eq!(h.status(), "Deleted the tag `brake`");
+    assert!(h.screen().contains("Nothing here yet"), "{}", h.screen());
+    // With nothing under the cursor there is nothing to delete, and text can be typed as before.
+    h.keys("delete").text("new").keys("enter");
+    assert!(h.app.project.annotation(ENGINE).unwrap().tags.contains("new"));
+
+    // The same for the tags of a signal, chosen in the Inspector.
+    h.keys("S ctrl-u").text("Rpm").keys("enter enter t").text("fast").keys("enter");
+    assert!(h.app.project.annotation(ENGINE).unwrap().signals[0].tags.contains("fast"));
+    h.keys("t");
+    assert!(h.screen().contains("Tag signal"), "{}", h.screen());
+    h.keys("down delete y enter");
+    assert!(h.app.project.tag("fast").is_none());
+    assert!(h.app.project.annotation(ENGINE).unwrap().signals[0].tags.is_empty());
 }
 
 #[test]

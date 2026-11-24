@@ -14,6 +14,7 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32Str};
 use ratatui_textarea::TextArea;
 
+use crate::help::Help;
 use crate::signals::{SigRow, SignalField};
 use crate::ui::bits::BitSel;
 use crate::widgets::TextInput;
@@ -26,11 +27,9 @@ pub enum LineKind {
     Dim,
     Error,
     Warn,
-    /// `key<TAB>description`, drawn in two columns.
-    Binding,
 }
 
-/// A scrollable read-only text dialog (help, reports, error lists).
+/// A scrollable read-only text dialog (reports, error lists).
 pub struct Info {
     pub title: String,
     pub lines: Vec<(LineKind, String)>,
@@ -60,6 +59,8 @@ pub enum ConfirmAction {
     DeleteNode(String),
     /// End every recording that is in progress.
     StopLive,
+    /// End the recording of one capture, by its slot uid.
+    StopLiveOf(u64),
 }
 
 pub struct Confirm {
@@ -462,6 +463,8 @@ impl SecretPrompt {
 }
 
 pub enum Popup {
+    /// The keys and commands, by subject and to search.
+    Help(Box<Help>),
     Info(Info),
     Confirm(Confirm),
     Prompt(Prompt),

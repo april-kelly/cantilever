@@ -2,14 +2,14 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                                      project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
  Capture: ● ┏ Import vendor.dbc ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓───────────┐
 ┌ Messages (┃ 1 new messages · 0 completed · 0 unchanged · 1 conflicts to resolve                          ┃           │
 │  ID       ┃                                                                                              ┃           │
-│  0C9      ┃ keep mine   0x1A0 BrakeStatus ⇄ BrakePedal                                                   ┃ABS        │
-│  1A0      ┃                                                                                              ┃           │
-│  2F0      ┃ name: `BrakeStatus` here, `BrakePedal` in the DBC                                            ┃s pressed. │
-│  3E8      ┃ signals: 2 here, 2 in the DBC (2 only here, 2 only in the DBC)                               ┃           │
+│  0C9      ┃ keep mine   0x1A0 BrakeStatus ⇄ BrakePedal                                                   ┃hen the    │
+│  1A0      ┃                                                                                              ┃te 3       │
+│  2F0      ┃ name: `BrakeStatus` here, `BrakePedal` in the DBC                                            ┃           │
+│  3E8      ┃ signals: 2 here, 2 in the DBC (2 only here, 2 only in the DBC)                               ┃x: ABS     │
 │  0CF00400 ┃ here                                          in the DBC                                     ┃           │
 │  18FEF100 ┃ PedalPos 8|8@1+ (0.5,0) %                     PedalPos 8|8@1+ (0.4,0) %                      ┃           │
 │           ┃ Pressed 0|1@1+ (1,0)                          Counter 24|8@1+ (1,0)                          ┃ DLC 8     │

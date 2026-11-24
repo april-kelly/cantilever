@@ -188,6 +188,9 @@ impl App {
         let index = self.slots.len() - 1;
         self.current = index;
         self.current_pinned = true;
+        // In the Capture view: the cursor is on the new capture, and the interface is seen to be read.
+        self.capture_ui.cursor = index;
+        self.capture_ui.scanned = None;
         self.last_live_iface = Some(iface.to_string());
         self.rebuild_engine();
         self.follow_live();
@@ -308,6 +311,7 @@ impl App {
     /// set when reading ended by itself.
     pub fn stop_live(&mut self, slot: usize, why: Option<String>) {
         let Some(mut live) = self.slots.get_mut(slot).and_then(|s| s.live.take()) else { return };
+        self.capture_ui.scanned = None;
         let following = self.engine.is_following();
         // The reader finishes the file before it is gone.
         live.feed.stop();
@@ -381,7 +385,9 @@ impl App {
     pub fn live_key(&mut self) {
         let live = self.live_slots();
         if live.is_empty() {
-            self.open_live(None);
+            // From the interface list: the interface under its cursor.
+            let wanted = self.interface_under_cursor().filter(|_| self.on_interfaces()).map(|i| i.name.clone());
+            self.open_live(wanted.as_deref());
             return;
         }
         let mut lines = Vec::new();
@@ -678,6 +684,8 @@ impl App {
         interfaces: Result<Vec<CanInterface>, String>,
     ) {
         self.live_job.take_if(|job| job.ticket == ticket);
+        // However it went, the interface may be set otherwise now: the Capture view looks again.
+        self.capture_ui.scanned = None;
         // sudo has no more to say. Whatever it, or what it asked on its
         // behalf, may have written past this program is drawn over.
         self.popups.retain(|p| !matches!(p, Popup::Secret(prompt) if prompt.ticket == ticket));

@@ -2,13 +2,13 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                       ● LIVE vcan0  project: bench*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals           ● LIVE vcan0  project: bench*
  Capture: ● vcan0 LIVE   filter: (none)                                                    sort: ID
 ┏ Messages (live state) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃  ID       Name                       Tags           Count     Hz DLC Data                        ┃
-┃  0C9      ?                                           300    100   4 0E 95 00 05                 ┃
-┃  1A0      ?                                           150   50.0   4 01 5A 00 95                 ┃
-┃  18FEF100 ?                                            30   10.0   8 12 34 56 78 00 00 00 00     ┃
+┃  ID       Name                       Tags                Count     Hz DLC Data                   ┃
+┃  0C9      ?                                                300    100   4 0E 95 00 05            ┃
+┃  1A0      ?                                                150   50.0   4 01 5A 00 95            ┃
+┃  18FEF100 ?                                                 30   10.0   8 12 34 56 78 00 00 00 00┃
 ┃                                                                                                  ┃
 ┃                                                                                                  ┃
 ┃                                                                                                  ┃

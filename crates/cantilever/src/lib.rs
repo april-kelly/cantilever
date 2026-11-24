@@ -5,8 +5,10 @@
 
 pub mod actions;
 pub mod app;
+pub mod capture_view;
 pub mod cli;
 pub mod config;
+pub mod help;
 pub mod input;
 pub mod keymap;
 pub mod live;

@@ -2,14 +2,14 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                                      project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                              sort: ID ┌ Inspector ─────────────────────────┐
 ┌ Messages (live state) · brake ─────────────────────────────────────────────────┐│ 0x1A0 BrakeStatus                  │
-│  ID       Name           Count     Hz DLC Data                    Decoded      ││ tags: brake                        │
-│  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C              ││ confidence: Likely  tx: ABS        │
-│  1A0    ┏ Bits · 0x1A0 BrakeStatus · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓         │
-│  2F0    ┃        7 6 5 4 3 2 1 0   Signals                                                                 ┃pressed. │
-│  3E8    ┃  0 01  0 0 0 0 0 0 0 1   ▸ PedalPos 8|8@1+ = 90 %                                                ┃         │
+│  ID       Name           Count     Hz DLC Data                    Decoded      ││   tags: brake                      │
+│  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C              ││   description: Changes when the    │
+│  1A0    ┏ Bits · 0x1A0 BrakeStatus · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ 3       │
+│  2F0    ┃        7 6 5 4 3 2 1 0   Signals                                                                 ┃         │
+│  3E8    ┃  0 01  0 0 0 0 0 0 0 1   ▸ PedalPos 8|8@1+ = 90 %                                                ┃ ABS     │
 │  0CF0040┃  1 B4  1 0 1 1 0 1 0 0     Pressed 0|1@1+ = Pressed                                              ┃         │
 │  18FEF10┃  2 00  0 0 0 0 0 0 0 0   Notes                                                                   ┃         │
 │         ┃  3 95  1 0 0 1 0 1 0 1     byte 3: looks like a rolling counter                                  ┃LC 8     │

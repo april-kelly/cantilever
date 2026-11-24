@@ -1,8 +1,8 @@
 //! Small formatting and parsing helpers shared by the views.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use cantilever_core::project::clean_path;
+use cantilever_core::project::{clean_path, relative_to};
 
 /// `mm:ss.mmm`, or `h:mm:ss.mmm` past one hour.
 pub fn fmt_time(us: u64) -> String {
@@ -14,6 +14,24 @@ pub fn fmt_time(us: u64) -> String {
 /// Seconds with microsecond precision, e.g. `12.345678`.
 pub fn fmt_secs(us: u64) -> String {
     format!("{}.{:06}", us / 1_000_000, us % 1_000_000)
+}
+
+/// A moment given in microseconds since the Unix epoch, as a date and a
+/// time of day in UTC: `2023-11-14 22:13:20 UTC`.
+pub fn fmt_utc(us: u64) -> String {
+    let secs = us / 1_000_000;
+    let (days, rest) = (secs / 86_400, secs % 86_400);
+    // The civil date of a day number, counting from 1 March of year 0 so that
+    // the leap day comes last (Howard Hinnant's `civil_from_days`).
+    let z = days as i64 + 719_468;
+    let (era, day_of_era) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC", rest / 3600, rest / 60 % 60, rest % 60)
 }
 
 /// A signed offset such as `+1.250 s` or `-250.0 ms`.
@@ -218,6 +236,23 @@ pub fn absolute_clean(path: &Path) -> PathBuf {
     }
 }
 
+/// A path as short as it can be said to someone who knows where `base`
+/// is: relative to `base` when it lies in it or near it, and otherwise in
+/// full, with `~` for the home directory.
+pub fn short_path(path: &Path, base: &Path) -> String {
+    let relative = relative_to(path, base);
+    let ups = relative.components().take_while(|c| *c == Component::ParentDir).count();
+    // Near means a step or two up, and not by way of the root.
+    if relative.is_relative() && ups <= 2 && ups + 1 < base.components().count() {
+        return relative.display().to_string();
+    }
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+    match home.and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 /// Whether a file is a CAN database rather than a capture, going by its name.
 pub fn is_dbc(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dbc"))
@@ -303,6 +338,39 @@ mod tests {
         assert_eq!(fmt_period(9_980.0), "9.98 ms");
         assert_eq!(fmt_period(1_200_000.0), "1.20 s");
         assert_eq!(fmt_period(250.0), "250 µs");
+    }
+
+    #[test]
+    fn dates_in_utc() {
+        assert_eq!(fmt_utc(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(fmt_utc(1_700_000_000_123_456), "2023-11-14 22:13:20 UTC");
+        // Leap days, and the days around them.
+        assert_eq!(fmt_utc(951_782_399_000_000), "2000-02-28 23:59:59 UTC");
+        assert_eq!(fmt_utc(951_782_400_000_000), "2000-02-29 00:00:00 UTC");
+        assert_eq!(fmt_utc(951_868_800_000_000), "2000-03-01 00:00:00 UTC");
+        assert_eq!(fmt_utc(1_709_251_199_000_000), "2024-02-29 23:59:59 UTC");
+        // 1900 was not a leap year, 2100 will not be one.
+        assert_eq!(fmt_utc(4_107_542_400_000_000), "2100-03-01 00:00:00 UTC");
+        assert_eq!(fmt_utc(1_735_689_599_999_999), "2024-12-31 23:59:59 UTC");
+    }
+
+    #[test]
+    fn paths_are_said_as_short_as_they_can_be() {
+        let base = Path::new("/work/car/project");
+        assert_eq!(short_path(Path::new("/work/car/project/logs/idle.log"), base), "logs/idle.log");
+        assert_eq!(short_path(Path::new("/work/car/idle.log"), base), "../idle.log");
+        assert_eq!(short_path(Path::new("/work/logs/idle.log"), base), "../../logs/idle.log");
+        // Further away than that, the way there is longer than the place itself.
+        assert_eq!(short_path(Path::new("/elsewhere/logs/idle.log"), base), "/elsewhere/logs/idle.log");
+        // Two steps up is the root here: that is no nearer than saying where it is.
+        assert_eq!(short_path(Path::new("/var/logs/idle.log"), Path::new("/tmp/x")), "/var/logs/idle.log");
+        assert_eq!(short_path(Path::new("/tmp/idle.log"), Path::new("/tmp/x")), "../idle.log");
+        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from) {
+            let far = home.join("a/b/c/idle.log");
+            if far.strip_prefix("/work").is_err() {
+                assert_eq!(short_path(&far, Path::new("/x/y/z/w")), "~/a/b/c/idle.log");
+            }
+        }
     }
 
     #[test]

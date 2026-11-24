@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                   project: untitled
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                       project: untitled
  Capture: (none)   filter: (none)                                                          sort: ID
 ┏ Messages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                                                                                                  ┃
@@ -12,7 +12,7 @@ expression: h.screen()
 ┃ ┃ candump logs (.gz/.zst too) open as captures, a .toml as the project; a .dbc is imported.    ┃ ┃
 ┃ ┃ Separate files with spaces. Tab completes. Relative paths start at the working directory.    ┃ ┃
 ┃ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ ┃
-┃                                                                                                  ┃
+┃  ?  all keys, by subject and to search                                                           ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ┌ Transport ───────────────────────────────────────────────────────────────────────────────────────┐
 │ ■ STOPPED x1    00:00.000 / 00:00.000  ●──────────────────────────────────────────────────────── │

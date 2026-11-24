@@ -1,0 +1,34 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
+ Capture: ● brake ▾ Single   timeline: every capture starts at 0                                             3 captures
+┏ Captures · 3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃  #     Capture     State        Frames  IDs Length      Bitrate       Offset     File                                ┃
+┃  1 [x] ● brake *   on display     1202    6 00:04.998   —                        brake.log                           ┃
+┃  2 [x] ● idle      ready          1125    6 00:04.997   —                        idle.log                            ┃
+┃  3 [x] ● mixed     ready            11    6 00:00.120   500 kbit/s    -1.250 s   mixed.log                           ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ mixed ───────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ File      ../../tests/data/mixed.log · 559 B                                                                         │
+│ Recorded  2023-11-14 22:30:00 UTC                                                                                    │
+│ Frames    11 in 00:00.120 · 8 data, 2 remote, 1 error · 6 IDs · 91.7 frames/s                                        │
+│ Bus       can0, can1 · 500 kbit/s · load 1.7 %                                                                       │
+│ Timeline  starts at 00:00.000 (offset -1.250 s) · takes part in Stacked and Merged                                   │
+│ Notes     3 malformed lines (i lists them) · s splits it by interface                                                │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ CAN interfaces ──────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  `ip link` lists no CAN interface. Plug in an adapter and it appears here.                                           │
+│  A virtual one to try things with: sudo ip link add dev vcan0 type vcan                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ o open  L capture live  Enter show  Tab interfaces  Space in/out  e settings  Del remove  ? help  r reload

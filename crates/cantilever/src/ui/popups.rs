@@ -25,11 +25,13 @@ use crate::util::hex_bytes;
 
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     // Dialogs are drawn bottom-up; only the topmost shows a text cursor.
-    let popups = std::mem::take(&mut app.popups);
+    let mut popups = std::mem::take(&mut app.popups);
     let top = popups.len().saturating_sub(1);
-    for (i, p) in popups.iter().enumerate() {
+    for (i, p) in popups.iter_mut().enumerate() {
         let active = i == top;
         match p {
+            // The help keeps what it is told about its page: how far it scrolls.
+            Popup::Help(p) => super::help::draw(frame, app, area, p, active),
             Popup::Info(p) => draw_info(frame, app, area, p),
             Popup::Confirm(p) => draw_confirm(frame, app, area, p),
             Popup::Prompt(p) if p.place == Place::Center => draw_prompt(frame, app, area, p, active),
@@ -46,7 +48,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// Clear a centred rectangle and draw a titled frame; returns the inside.
-fn frame_box(frame: &mut Frame, theme: &Theme, area: Rect, w: u16, h: u16, title: &str) -> Rect {
+pub(super) fn frame_box(frame: &mut Frame, theme: &Theme, area: Rect, w: u16, h: u16, title: &str) -> Rect {
     let rect = centered(area, w, h);
     Clear.render(rect, frame.buffer_mut());
     let b = block(format!(" {title} "), true, theme);
@@ -57,7 +59,7 @@ fn frame_box(frame: &mut Frame, theme: &Theme, area: Rect, w: u16, h: u16, title
 
 fn line_style(theme: &Theme, kind: LineKind) -> ratatui::style::Style {
     match kind {
-        LineKind::Normal | LineKind::Binding => theme.text(),
+        LineKind::Normal => theme.text(),
         LineKind::Heading => theme.header(),
         LineKind::Dim => theme.dim(),
         LineKind::Error => theme.error(),
@@ -70,7 +72,7 @@ fn wrap_lines(lines: &[(LineKind, String)], width: usize) -> Vec<(LineKind, Stri
     let mut out = Vec::new();
     for (kind, text) in lines {
         // Lines that fit are kept verbatim (their spacing may be deliberate).
-        if *kind == LineKind::Binding || text.chars().count() <= width {
+        if text.chars().count() <= width {
             out.push((*kind, text.clone()));
         } else {
             out.extend(wrap(text, width).into_iter().map(|l| (*kind, l)));
@@ -83,20 +85,7 @@ fn draw_lines(frame: &mut Frame, theme: &Theme, inner: Rect, lines: &[(LineKind,
     let buf = frame.buffer_mut();
     for (i, (kind, text)) in lines.iter().skip(scroll).take(inner.height as usize).enumerate() {
         let y = inner.y + i as u16;
-        match kind {
-            LineKind::Binding => {
-                let (key, desc) = text.split_once('\t').unwrap_or((text.as_str(), ""));
-                let kw = 26.min(inner.width / 2);
-                put(buf, inner.x + 1, y, kw, key, theme.key());
-                put(buf, inner.x + 2 + kw, y, inner.width.saturating_sub(kw + 3), desc, theme.text());
-            }
-            LineKind::Heading => {
-                put(buf, inner.x + 1, y, inner.width.saturating_sub(2), text, line_style(theme, *kind));
-            }
-            _ => {
-                put(buf, inner.x + 1, y, inner.width.saturating_sub(2), text, line_style(theme, *kind));
-            }
-        }
+        put(buf, inner.x + 1, y, inner.width.saturating_sub(2), text, line_style(theme, *kind));
     }
 }
 

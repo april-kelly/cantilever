@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                   project: untitled
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                       project: untitled
  Capture: (none)   filter: (none)                                                          sort: ID
 ┏ Messages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                                                                                                  ┃
@@ -10,9 +10,9 @@ expression: h.screen()
 ┃                                                                                                  ┃
 ┃  o  open a candump log (also .gz / .zst), a project or a .dbc                                    ┃
 ┃  L  capture live from a CAN interface                                                            ┃
+┃  0  the Capture view: the captures and the CAN interfaces there are                              ┃
 ┃  :project <file>  open a saved project                                                           ┃
-┃  ?  all keys                                                                                     ┃
-┃                                                                                                  ┃
+┃  ?  all keys, by subject and to search                                                           ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ┌ Transport ───────────────────────────────────────────────────────────────────────────────────────┐
 │ ■ STOPPED x1    00:00.000 / 00:00.000  ●──────────────────────────────────────────────────────── │

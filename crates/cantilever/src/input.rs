@@ -100,6 +100,7 @@ fn detail_key(app: &mut App, key: KeyEvent) -> bool {
                         | Action::Redo
                         | Action::Save
                         | Action::Quit
+                        | Action::ViewCapture
                         | Action::ViewPlayback
                         | Action::ViewSignals
                         | Action::TogglePlay
@@ -149,6 +150,7 @@ fn handle_mouse(app: &mut App, m: MouseEvent) {
         MouseEventKind::Down(MouseButton::Left) => {
             if let Some((_, view)) = app.layout.tabs.iter().find(|(r, _)| contains(*r, x, y)).copied() {
                 app.dispatch(match view {
+                    View::Capture => Action::ViewCapture,
                     View::Playback => Action::ViewPlayback,
                     View::Compare => Action::ViewCompare,
                     View::Signals => Action::ViewSignals,
@@ -192,6 +194,19 @@ fn click_row(app: &mut App, strip: usize, line: usize) {
     match app.view {
         // Lanes are found through `layout.lanes`.
         View::Signals => {}
+        View::Capture => {
+            let ui = &mut app.capture_ui;
+            if strip == crate::capture_view::PANE_INTERFACES {
+                // The list scrolls only to keep its cursor on screen.
+                let height = app.layout.strips[strip].height as usize;
+                let row = ui.iface.saturating_sub(height.saturating_sub(1)) + line;
+                if row < ui.interfaces.len() {
+                    ui.iface = row;
+                }
+            } else if ui.scroll + line < app.slots.len() {
+                ui.cursor = ui.scroll + line;
+            }
+        }
         View::Compare => {
             if app.compare.detail.is_some() {
                 return;

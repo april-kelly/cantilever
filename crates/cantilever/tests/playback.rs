@@ -74,8 +74,14 @@ fn play_pause_and_speeds() {
     assert_eq!(h.app.engine.speed(), Some(0.25));
     h.command("speed 3");
     assert!(h.status().contains("available speeds"), "{}", h.status());
-    h.keys("0");
+    // Stop and rewind. (0, which once did that, is the Capture view now.)
+    h.keys("backspace");
     assert_eq!((h.app.engine.state(), h.app.engine.playhead_us()), (PlayState::Stopped, 0));
+    h.keys("end 0");
+    assert_eq!(h.app.view, View::Capture);
+    assert_eq!(h.app.engine.playhead_us(), h.app.engine.extent().end_us, "the playhead stays where it was");
+    h.keys("1");
+    assert_eq!(h.app.view, View::Playback);
 }
 
 #[test]
@@ -237,6 +243,70 @@ fn monitor_sorting_static_and_binary() {
     assert!(h.screen().contains("00010010 00110100 01010110 01111000"), "0x12345678 in binary");
     h.keys("b");
     assert!(h.screen().contains("12 34 56 78"));
+}
+
+/// Columns of the Tags column of the Monitor on screen, if it is there:
+/// from its header to the column before the Count column, which is 7 wide
+/// and has its header at its right end.
+fn tags_column(screen: &str) -> Option<usize> {
+    let header: Vec<char> = screen.lines().find(|l| l.contains(" Name ") && l.contains(" DLC "))?.chars().collect();
+    let at = |word: &str| {
+        let word: Vec<char> = word.chars().collect();
+        header.windows(word.len()).position(|w| w == word.as_slice())
+    };
+    Some(at(" Count")? + 6 - 7 - 1 - (at(" Tags")? + 1))
+}
+
+#[test]
+fn the_tags_column_is_as_wide_as_the_tags_need() {
+    // With room to spare the column is a roomy one, also before anything is tagged.
+    let mut h = Harness::with(120, 34, &["idle.log", "brake.log"]);
+    assert_eq!(tags_column(&h.screen()), Some(24), "{}", h.screen());
+    h.keys("t").text("powertrain").keys("enter t").text("unknown-periodic").keys("enter t").text("todo").keys("enter");
+    h.app.status = None;
+    // Three tags that the old 12 columns cut short are shown whole.
+    let s = h.screen();
+    assert_eq!(tags_column(&s), Some(32), "{s}");
+    let row = s.lines().find(|l| l.contains(" 0C9 ")).unwrap();
+    assert!(row.contains(" powertrain todo unknown-periodic ") && !row.contains('+'), "{row}");
+    // More than the column may grow to: what does not fit is counted.
+    for tag in ["checked-twice", "drivetrain"] {
+        h.command(&format!("tag {tag}"));
+    }
+    h.app.status = None;
+    let s = h.screen();
+    assert_eq!(tags_column(&s), Some(40), "{s}");
+    let row = s.lines().find(|l| l.contains(" 0C9 ")).unwrap();
+    assert!(row.contains(" checked-twice drivetrain powertrain +2 "), "{row}");
+    // The name keeps 20 columns, and where the screen is narrower the tags take what is left, down to 12.
+    let mut narrow = Harness::with(100, 30, &["idle.log", "brake.log"]);
+    assert_eq!(tags_column(&narrow.screen()), Some(17), "name 26, and what is left: {}", narrow.screen());
+    narrow.keys("t").text("powertrain").keys("enter t").text("unknown-periodic").keys("enter");
+    narrow.app.status = None;
+    let s = narrow.screen();
+    assert_eq!(tags_column(&s), Some(23), "the name gives way down to 20 columns\n{s}");
+    assert!(s.lines().find(|l| l.contains(" 0C9 ")).unwrap().contains(" powertrain +1 "), "{s}");
+    let mut narrow = Harness::with(80, 24, &["idle.log", "brake.log"]);
+    assert_eq!(tags_column(&narrow.screen()), Some(12), "{}", narrow.screen());
+    // Beside decoded values the column is as wide as its tags, up to half of what the two share...
+    h.keys("S enter");
+    h.app.status = None;
+    let s = h.screen();
+    assert!(s.contains(" Decoded") && tags_column(&s) == Some(21), "{:?}\n{s}", tags_column(&s));
+    assert!(
+        s.lines().find(|l| l.contains(" 0C9 ")).unwrap().contains(" checked-twice +4 ") && s.contains("Signal=12"),
+        "tags and values\n{s}"
+    );
+    // ...and with the Inspector beside the table too, there is room for the values only: it shows the tags.
+    h.keys("i");
+    let s = h.screen();
+    assert!(s.contains(" Decoded") && tags_column(&s).is_none() && s.contains("tags: checked-twice drivetrain"), "{s}");
+    // A wide screen has room for a roomy column beside the values.
+    let mut wide = Harness::with(170, 30, &["idle.log", "brake.log"]);
+    wide.keys("S enter t").text("a").keys("enter");
+    wide.app.status = None;
+    let s = wide.screen();
+    assert!(s.contains(" Decoded") && tags_column(&s) == Some(24), "{:?}\n{s}", tags_column(&s));
 }
 
 #[test]

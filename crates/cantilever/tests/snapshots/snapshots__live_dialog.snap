@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                             project: untitled
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                 project: untitled
  Capture: (none)   filter: (none)                                                                    sort: ID
 ┏ Messages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                                                                                                            ┃
@@ -10,9 +10,9 @@ expression: h.screen()
 ┃                                                                                                            ┃
 ┃  o  open a candump log (also .gz / .zst), a project or a .dbc                                              ┃
 ┃  L  capture┏ Live capture ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓            ┃
-┃  :project <┃ Interface          can0  can1  vcan0                                             ┃            ┃
-┃  ?  all key┃ Bitrate           500k                                                           ┃            ┃
-┃            ┃ Sample point      0.875                                                          ┃            ┃
+┃  0  the Cap┃ Interface          can0  can1  vcan0                                             ┃            ┃
+┃  :project <┃ Bitrate           500k                                                           ┃            ┃
+┃  ?  all key┃ Sample point      0.875                                                          ┃            ┃
 ┃            ┃ Listen only       [ ] no                                                         ┃            ┃
 ┃            ┃ Record to         can0.log                                                       ┃            ┃
 ┃            ┃ now: gs_usb · down · 250 kbit/s · sample point 0.875 · listen-only               ┃            ┃

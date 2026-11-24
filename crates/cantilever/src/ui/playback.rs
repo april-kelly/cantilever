@@ -12,8 +12,9 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Widget;
 
-use super::{block, capture_label, draw_filter, paint, put, put_right};
+use super::{block, draw_filter, paint, put, put_right, shown_captures};
 use crate::app::{App, DisplayMode, Focus, SlotState};
+use crate::keymap::{Action, Context};
 use crate::rows::{MonRow, RowKind, TraceRow, byte_ages, decode_summary};
 use crate::util::{fmt_count, fmt_period, fmt_rate, fmt_secs, fmt_time};
 
@@ -36,6 +37,21 @@ impl App {
         }
         (String::new(), true)
     }
+}
+
+/// Narrowest the Tags column of the Monitor is shown at.
+const TAGS_MIN: u16 = 12;
+/// How wide it gets when nothing else wants the room, whatever the tags are.
+const TAGS_ROOMY: u16 = 24;
+/// Widest it grows for rows that carry many tags.
+const TAGS_MAX: u16 = 40;
+/// Columns of decoded values beside which the Tags column can be roomy too.
+const DECODED_PLENTY: u16 = 40;
+
+/// Columns the tags of a row take when all of them are drawn.
+pub fn tags_width(tags: &BTreeSet<String>) -> u16 {
+    let chars: usize = tags.iter().map(|t| t.chars().count()).sum();
+    (chars + tags.len().saturating_sub(1)).min(u16::MAX as usize) as u16
 }
 
 /// Draw tag chips in their colours; overflow is shown as `+n`.
@@ -106,6 +122,8 @@ struct ColSpec {
     time: u16,
     /// Some row has signals to decode.
     decodes: bool,
+    /// Columns the longest set of tags among the rows would take (Monitor only).
+    tags: u16,
     /// The interface column carries information (several interfaces, or
     /// transmitted frames); otherwise it is the first thing to go when
     /// payloads would not fit.
@@ -151,17 +169,40 @@ impl Cols {
         avail = avail.saturating_sub(data_w + 1);
         // Name always; then decoded values (when there are signals) before tags.
         let decoded_min = if s.decodes { 13 } else { u16::MAX / 2 };
-        let tags_fit = |avail: u16, rest: u16| !s.trace && avail >= rest + 13;
+        let tags_fit = |avail: u16, rest: u16| !s.trace && avail >= rest + 1 + TAGS_MIN;
         let (name_w, tags_w, decoded_w);
         if avail >= 20 + 1 + decoded_min && tags_fit(avail, 20 + 1 + decoded_min) {
-            (name_w, tags_w) = (20, 12);
-            decoded_w = avail - 20 - 1 - 13;
+            // The tags get the room the longest set of them asks for, up to
+            // half of what they share with the decoded values, which get the
+            // rest. Where that rest is plenty, the tags are a roomy column
+            // whatever they are.
+            name_w = 20;
+            let shared = avail - 20 - 1 - 1;
+            let most = (shared / 2).max(TAGS_MIN);
+            let plenty = shared >= TAGS_ROOMY + DECODED_PLENTY;
+            tags_w = s.tags.clamp(if plenty { TAGS_ROOMY } else { TAGS_MIN }, TAGS_MAX).min(most);
+            decoded_w = shared - tags_w;
         } else if avail >= 12 + 1 + decoded_min {
             name_w = (avail - 1 - decoded_min).min(20);
             tags_w = 0;
             decoded_w = avail - name_w - 1;
         } else if tags_fit(avail, 10) {
-            (name_w, tags_w, decoded_w) = (avail - 13, 12, 0);
+            // Nothing is decoded, so nothing else wants the room: the name is
+            // brought to 20 columns, then the tags to what the longest set of
+            // them takes, then the name to its full width, and what is still
+            // left makes the tags a roomy column whatever they are.
+            let mut spare = avail - 10 - 1 - TAGS_MIN;
+            let mut grow = |width: &mut u16, to: u16| {
+                let by = spare.min(to.saturating_sub(*width));
+                *width += by;
+                spare -= by;
+            };
+            let (mut name, mut tags) = (10, TAGS_MIN);
+            grow(&mut name, 20);
+            grow(&mut tags, s.tags.min(TAGS_MAX));
+            grow(&mut name, 26);
+            grow(&mut tags, TAGS_ROOMY);
+            (name_w, tags_w, decoded_w) = (name, tags, 0);
         } else {
             (name_w, tags_w, decoded_w) = (avail, 0, 0);
         }
@@ -266,34 +307,32 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         let buf = frame.buffer_mut();
         let mut y = inner.y + 1;
         if app.slots.is_empty() {
-            put(buf, inner.x + 2, y, inner.width.saturating_sub(2), "No capture open.", theme.title());
-            put(
-                buf,
-                inner.x + 2,
-                y + 2,
-                inner.width.saturating_sub(2),
-                "o  open a candump log (also .gz / .zst), a project or a .dbc",
-                theme.text(),
-            );
-            put(
-                buf,
-                inner.x + 2,
-                y + 3,
-                inner.width.saturating_sub(2),
-                "L  capture live from a CAN interface",
-                theme.text(),
-            );
-            put(
-                buf,
-                inner.x + 2,
-                y + 4,
-                inner.width.saturating_sub(2),
-                ":project <file>  open a saved project",
-                theme.text(),
-            );
-            put(buf, inner.x + 2, y + 5, inner.width.saturating_sub(2), "?  all keys", theme.text());
+            // The keys as they are bound, should the config file have moved them.
+            let key = |action| app.keymap.hint(Context::Playback, action).unwrap_or_default();
+            let lines = [
+                ("No capture open.".to_string(), theme.title()),
+                (String::new(), theme.text()),
+                (
+                    format!("{}  open a candump log (also .gz / .zst), a project or a .dbc", key(Action::Open)),
+                    theme.text(),
+                ),
+                (format!("{}  capture live from a CAN interface", key(Action::Live)), theme.text()),
+                (
+                    format!(
+                        "{}  the Capture view: the captures and the CAN interfaces there are",
+                        key(Action::ViewCapture)
+                    ),
+                    theme.text(),
+                ),
+                (":project <file>  open a saved project".to_string(), theme.text()),
+                (format!("{}  all keys, by subject and to search", key(Action::Help)), theme.text()),
+            ];
+            // As many of them as the block has rows for.
+            for ((text, style), y) in lines.iter().zip(y..inner.bottom()) {
+                put(buf, inner.x + 2, y, inner.width.saturating_sub(2), text, *style);
+            }
         } else {
-            for (i, slot) in app.slots.iter().enumerate() {
+            for (i, slot) in app.slots.iter().enumerate().take(inner.height.saturating_sub(1) as usize) {
                 let (text, style) = match &slot.state {
                     SlotState::Loading(_) => (format!("{}: loading…", app.label(i)), theme.dim()),
                     SlotState::Failed { missing: true, .. } => {
@@ -357,22 +396,7 @@ fn draw_loading(buf: &mut Buffer, app: &App, slot: usize, area: Rect) {
 fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     let theme = app.theme;
     let buf = frame.buffer_mut();
-    let mut x = put(buf, area.x + 1, area.y, area.width, "Capture: ", theme.dim());
-    let active = app.active_slots();
-    if active.is_empty() {
-        x = put(buf, x, area.y, area.right().saturating_sub(x), "(none)", theme.dim());
-    }
-    for (i, &slot) in active.iter().enumerate() {
-        if i > 0 {
-            x = put(buf, x, area.y, 3, " + ", theme.dim());
-        }
-        let style = if slot == app.current { theme.title() } else { theme.text() };
-        x = capture_label(buf, app, x, area.y, area.right().saturating_sub(x), slot, style);
-    }
-    let ready = app.ready_slots().len();
-    if ready > 1 || app.playback.mode != DisplayMode::Single {
-        x = put(buf, x + 1, area.y, 16, &format!("▾ {}", app.playback.mode.name()), theme.dim());
-    }
+    let mut x = shown_captures(buf, app, area);
     if let Some(cap) = app.capture(app.current)
         && cap.interfaces.len() > 1
     {
@@ -463,6 +487,7 @@ fn draw_monitor(frame: &mut Frame, app: &mut App, area: Rect, strip: usize, slot
         data: data_width(max_len.min(if app.playback.binary { 8 } else { 16 }), app.playback.binary),
         time: 0,
         decodes: rows.iter().any(|r| app.project.annotation(r.key).is_some_and(|m| !m.signals.is_empty())),
+        tags: rows.iter().filter_map(|r| app.project.annotation(r.key)).map(|m| tags_width(&m.tags)).max().unwrap_or(0),
         need_iface: false,
     };
     let cols = Cols::new(inner, &spec);
@@ -659,6 +684,7 @@ fn draw_trace(frame: &mut Frame, app: &mut App, area: Rect, strip: usize, slots:
             .max()
             .unwrap_or(8),
         decodes: true,
+        tags: 0,
         need_iface: slots.iter().any(|&s| app.capture(s).is_some_and(|c| c.interfaces.len() > 1))
             || any(&|c, r| c.frames[r.frame as usize].flags & flags::TX != 0),
     };

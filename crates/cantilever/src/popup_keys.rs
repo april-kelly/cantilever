@@ -15,7 +15,8 @@ use cantilever_dbc::Resolution;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::actions::validate_tag;
-use crate::app::{App, SlotState};
+use crate::app::App;
+use crate::help::Help;
 use crate::popup::{
     Bits, ColourTarget, Confirm, ConfirmAction, FieldValue, Form, FormKind, Info, LineKind, Mark, Merge, PickItem,
     Picker, PickerKind, Popup, Prompt, PromptKind, SecretPrompt, TextEdit, TextTarget,
@@ -35,6 +36,7 @@ impl App {
         let Some(index) = self.popups.len().checked_sub(1) else { return false };
         let mut popup = self.popups.remove(index);
         let after = match &mut popup {
+            Popup::Help(p) => self.help_key(p, key),
             Popup::Info(p) => self.info_key(p, key),
             Popup::Confirm(p) => self.confirm_key(p, key),
             Popup::Prompt(p) => self.prompt_key(p, key),
@@ -58,6 +60,10 @@ impl App {
     /// Paste text into the topmost dialog's text field.
     pub fn popup_paste(&mut self, text: &str) -> bool {
         match self.popups.last_mut() {
+            Some(Popup::Help(h)) if h.typing => {
+                h.query.insert_str(text);
+                h.scroll = 0;
+            }
             Some(Popup::Prompt(p)) => p.input.insert_str(text),
             Some(Popup::Picker(p)) if p.kind.typing() => {
                 p.input.insert_str(text);
@@ -109,6 +115,48 @@ impl App {
         if let Some(Popup::Picker(p)) = self.popups.last_mut() {
             p.cursor = cursor.min(p.filtered.len().saturating_sub(1));
         }
+    }
+
+    // ------------------------------------------------------------------ help
+
+    fn help_key(&mut self, h: &mut Help, key: KeyEvent) -> After {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let page = h.page.max(2) - 1;
+        if h.typing {
+            // Everything that can be typed is searched for; what was found is scrolled with the arrows.
+            match key.code {
+                KeyCode::Esc => h.turn(0),
+                KeyCode::Enter => h.typing = false,
+                KeyCode::Up => h.scroll = h.scroll.saturating_sub(1),
+                KeyCode::Down => h.scroll += 1,
+                KeyCode::PageUp => h.scroll = h.scroll.saturating_sub(page),
+                KeyCode::PageDown => h.scroll += page,
+                _ => {
+                    if h.query.handle_key(&key) {
+                        h.scroll = 0;
+                    }
+                }
+            }
+            return After::Keep;
+        }
+        match key.code {
+            KeyCode::Char('/') => h.typing = true,
+            KeyCode::Char('f') if ctrl => h.typing = true,
+            // What a search found is left first, the help after that.
+            KeyCode::Esc if h.searching() => h.turn(0),
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('?') => return After::Close,
+            KeyCode::Left | KeyCode::Char('h') | KeyCode::BackTab => h.turn(-1),
+            KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => h.turn(1),
+            KeyCode::Up | KeyCode::Char('k') => h.scroll = h.scroll.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => h.scroll += 1,
+            KeyCode::PageUp => h.scroll = h.scroll.saturating_sub(page),
+            KeyCode::PageDown | KeyCode::Char(' ') => h.scroll += page,
+            KeyCode::Home | KeyCode::Char('g') => h.scroll = 0,
+            // As far down as there is anything: the page keeps it to what there is.
+            KeyCode::End | KeyCode::Char('G') => h.scroll = usize::MAX / 2,
+            _ => {}
+        }
+        After::Keep
     }
 
     // ------------------------------------------------------------------ info
@@ -293,11 +341,15 @@ impl App {
                 Ok(())
             }
             PromptKind::ExportLog(uid) => {
-                let path = need_path()?;
+                let mut path = need_path()?;
+                if path.extension().is_none() {
+                    path.set_extension("log");
+                }
+                if path.exists() {
+                    return Err(format!("{} already exists: name a file that is not there yet", path.display()));
+                }
                 let slot = self.slot_by_uid(uid).ok_or("the capture is gone")?;
-                self.run_command(&format!("export log {}", path.display())).map(|()| {
-                    let _ = slot;
-                })
+                self.export_log(slot, &path)
             }
             PromptKind::SaveFilter => {
                 if text.is_empty() || text.contains(char::is_whitespace) {
@@ -401,6 +453,13 @@ impl App {
                     }
                     self.apply_tags(&keys, signal, &p.items);
                     After::Close
+                }
+                KeyCode::Delete => {
+                    // The tag itself, wherever it is in use: this list is where a name is seen to be wrong.
+                    if let Some(name) = current.map(|i| p.items[i].label.clone()) {
+                        self.ask_delete_tag(&name);
+                    }
+                    After::Keep
                 }
                 _ => {
                     if p.input.handle_key(&key) {
@@ -526,16 +585,7 @@ impl App {
                         After::Keep
                     }
                     (KeyCode::Char('d') | KeyCode::Delete, Some(name)) => {
-                        let uses = self.project.tag_usage(&name);
-                        self.popups.push(Popup::Confirm(Confirm {
-                            title: "Delete tag".into(),
-                            lines: vec![(
-                                LineKind::Normal,
-                                format!("Delete `{name}` and remove it from {uses} places?"),
-                            )],
-                            options: vec![('y', "delete".into(), ConfirmAction::DeleteTag(name))],
-                            scroll: 0,
-                        }));
+                        self.ask_delete_tag(&name);
                         After::Keep
                     }
                     _ => After::Keep,
@@ -604,18 +654,12 @@ impl App {
                 self.live_key();
                 After::Keep
             }
-            (KeyCode::Enter, Some(slot)) => {
-                if self.slots[slot].is_ready() {
-                    self.current = slot;
-                    self.current_pinned = true;
-                    self.apply_mode();
-                    After::Close
-                } else {
-                    self.info("That capture is not loaded");
-                    After::Keep
-                }
-            }
+            (KeyCode::Enter, Some(slot)) => match self.show_capture(slot) {
+                true => After::Close,
+                false => After::Keep,
+            },
             (KeyCode::Char(' '), Some(slot)) => {
+                // The mark in the list says it: no need for a word on the status line.
                 self.slots[slot].selected = !self.slots[slot].selected;
                 self.apply_mode();
                 After::Keep
@@ -633,13 +677,7 @@ impl App {
                 After::Keep
             }
             (KeyCode::Char('R'), Some(slot)) => {
-                let path = self.project.captures[slot].path.to_string_lossy().into_owned();
-                self.popups.push(Popup::prompt(
-                    "Relocate capture",
-                    "new location of the log file; Tab completes",
-                    &path,
-                    PromptKind::Relocate(self.slots[slot].uid),
-                ));
+                self.ask_relocate(slot);
                 After::Keep
             }
             (KeyCode::Char('s'), Some(slot)) => {
@@ -649,32 +687,19 @@ impl App {
                 After::Keep
             }
             (KeyCode::Char('*'), Some(slot)) => {
-                self.compare.reference = Some(self.slots[slot].uid);
-                self.compare.dirty = true;
+                self.set_reference(slot);
                 After::Keep
             }
             (KeyCode::Char('i'), Some(slot)) => {
-                if matches!(self.slots[slot].state, SlotState::Ready(_)) {
-                    self.current = slot;
-                    if let Err(e) = self.run_command("errors") {
-                        self.error(e);
-                    }
-                } else if let SlotState::Failed { error, .. } = &self.slots[slot].state {
-                    let lines = vec![(LineKind::Error, error.clone())];
-                    self.popups.push(Popup::info("Load error", lines));
-                }
+                self.capture_info(slot);
+                After::Keep
+            }
+            (KeyCode::Char('w'), Some(slot)) => {
+                self.ask_export_log(slot);
                 After::Keep
             }
             (KeyCode::Char('d') | KeyCode::Delete, Some(slot)) => {
-                self.popups.push(Popup::Confirm(Confirm {
-                    title: "Remove capture".into(),
-                    lines: vec![(
-                        LineKind::Normal,
-                        format!("Remove `{}` from the project? (The log file is not touched.)", self.label(slot)),
-                    )],
-                    options: vec![('y', "remove".into(), ConfirmAction::RemoveCapture(self.slots[slot].uid))],
-                    scroll: 0,
-                }));
+                self.ask_remove_capture(slot);
                 After::Keep
             }
             _ => After::Keep,
@@ -1159,7 +1184,7 @@ impl App {
             }
             KeyCode::Char('u') => self.undo(),
             KeyCode::Char('r') if ctrl => self.redo(),
-            KeyCode::Char('?') => self.open_help(),
+            KeyCode::Char('?') => self.open_help_on(crate::help::ANNOTATE, ""),
             _ => {}
         }
         After::Keep

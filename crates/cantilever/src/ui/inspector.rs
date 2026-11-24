@@ -1,11 +1,13 @@
 //! The Inspector: everything known about the selected message.
 
+use std::collections::BTreeSet;
+
 use cantilever_core::j1939::J1939Id;
 use cantilever_core::project::{ByteOrder, Confidence, SignalAnnotation};
 use cantilever_core::signal;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Widget;
 
@@ -115,7 +117,49 @@ pub fn layout_text(sig: &SignalAnnotation) -> String {
     )
 }
 
+/// The tags of a message as lines of chips in their colours, behind `label`:
+/// as many lines as it takes to show them all in `width` columns, those
+/// after the first indented.
+fn tag_lines<'a>(app: &App, first: Vec<Span<'a>>, tags: &BTreeSet<String>, width: usize) -> Vec<Vec<Span<'a>>> {
+    const INDENT: usize = 4;
+    let mut used: usize = first.iter().map(|s| s.content.chars().count()).sum();
+    let mut lines = vec![first];
+    for (i, tag) in tags.iter().enumerate() {
+        let len = tag.chars().count();
+        if i > 0 && used + 1 + len > width && used > INDENT {
+            lines.push(vec![Span::raw(" ".repeat(INDENT))]);
+            used = INDENT;
+        } else if i > 0 {
+            lines.last_mut().expect("a first line").push(Span::raw(" "));
+            used += 1;
+        }
+        let colour = app.project.tag(tag).map(|t| t.colour).unwrap_or_default();
+        lines.last_mut().expect("a first line").push(Span::styled(tag.clone(), app.theme.fg(colour)));
+        used += len;
+    }
+    lines
+}
+
+/// Add the rows of one selectable item to `lines`, in `highlight` when the
+/// cursor is on it, and note where it begins.
+fn push_field<'a>(
+    lines: &mut Vec<Line<'a>>,
+    item_lines: &mut Vec<usize>,
+    rows: Vec<Vec<Span<'a>>>,
+    highlight: Option<Style>,
+) {
+    item_lines.push(lines.len());
+    for row in rows {
+        let line = Line::from(row);
+        lines.push(match highlight {
+            Some(style) => line.style(style),
+            None => line,
+        });
+    }
+}
+
 pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
+    app.sync_inspector();
     let theme = app.theme;
     let focused = app.focus == Focus::Inspector && app.popups.is_empty();
     let b = block(" Inspector ".into(), focused, &theme);
@@ -135,10 +179,12 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let frame_dump = trace_frame(app);
     let mut lines: Vec<Line> = Vec::new();
-    // Line index of each selectable item (signals, then notes).
+    // Line index of each selectable item, in the order of `App::inspector_items`.
     let mut item_lines: Vec<usize> = Vec::new();
     let ann = app.project.annotation(key);
     let dim = theme.dim();
+    let cursor = focused.then_some(app.inspector.cursor);
+    let gutter = |selected: bool| Span::styled(if selected { "▸ " } else { "  " }, theme.accent());
 
     let (name, hint) = app.display_name(key);
     let mut head = vec![Span::styled(format!("0x{}", key.id_hex()), theme.title())];
@@ -178,20 +224,34 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 Span::raw(crate::util::hex_bytes(chunk)),
             ]));
         }
+        lines.push(Line::raw(""));
     }
 
-    if let Some(m) = ann {
-        if !m.tags.is_empty() {
-            let mut spans = vec![Span::styled("tags: ", dim)];
-            for (i, t) in m.tags.iter().enumerate() {
-                if i > 0 {
-                    spans.push(Span::raw(" "));
+    // The fields of the message itself. They are there whether or not they
+    // say anything yet, so that the cursor can go to them and fill them in.
+    let tags_label = vec![gutter(cursor == Some(0)), Span::styled("tags: ", dim)];
+    let tags = match ann.map(|m| &m.tags).filter(|tags| !tags.is_empty()) {
+        Some(tags) => tag_lines(app, tags_label, tags, width),
+        None => vec![tags_label.into_iter().chain([Span::styled("(none)", dim)]).collect()],
+    };
+    push_field(&mut lines, &mut item_lines, tags, (cursor == Some(0)).then(|| theme.selected()));
+    const LABEL: &str = "description:";
+    let described = match ann.and_then(|m| m.description.as_deref()) {
+        Some(text) => wrap(&format!("{LABEL} {text}"), width.saturating_sub(4))
+            .into_iter()
+            .enumerate()
+            .map(|(i, l)| match (i, l.strip_prefix(LABEL)) {
+                (0, Some(rest)) => {
+                    vec![gutter(cursor == Some(1)), Span::styled(LABEL, dim), Span::raw(rest.to_string())]
                 }
-                let colour = app.project.tag(t).map(|t| t.colour).unwrap_or_default();
-                spans.push(Span::styled(t.clone(), theme.fg(colour)));
-            }
-            lines.push(Line::from(spans));
-        }
+                (0, None) => vec![gutter(cursor == Some(1)), Span::raw(l)],
+                _ => vec![Span::raw(format!("    {l}"))],
+            })
+            .collect(),
+        None => vec![vec![gutter(cursor == Some(1)), Span::styled(format!("{LABEL} (none)"), dim)]],
+    };
+    push_field(&mut lines, &mut item_lines, described, (cursor == Some(1)).then(|| theme.selected()));
+    if let Some(m) = ann {
         let mut meta = Vec::new();
         if m.confidence != Confidence::Unknown {
             meta.push(format!("confidence: {}", m.confidence.name()));
@@ -199,12 +259,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
         if let Some(tx) = &m.transmitter {
             meta.push(format!("tx: {tx}"));
         }
-        if !meta.is_empty() {
-            lines.push(Line::styled(meta.join("  "), dim));
-        }
-        if let Some(d) = &m.description {
-            lines.push(Line::raw(""));
-            lines.extend(wrap(d, width).into_iter().map(Line::raw));
+        for line in flow(&meta, width.saturating_sub(2)) {
+            lines.push(Line::styled(format!("  {line}"), dim));
         }
     }
 
@@ -247,7 +303,6 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     }
 
     let payload = app.sample_payload(key);
-    let cursor = focused.then_some(app.inspector.cursor);
     if let Some(m) = ann {
         if !m.signals.is_empty() {
             lines.push(Line::raw(""));
@@ -261,7 +316,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
                 style = style.add_modifier(Modifier::CROSSED_OUT);
             }
             let mut spans = vec![
-                Span::styled(if selected { "▸ " } else { "  " }, theme.accent()),
+                gutter(selected),
                 Span::styled(sig.name.clone(), style),
                 Span::styled(format!(" {}", layout_text(sig)), dim),
             ];
@@ -335,8 +390,11 @@ pub fn draw(frame: &mut Frame, app: &mut App, area: Rect) {
     // Scroll so the selected item stays visible.
     let height = inner.height as usize;
     let mut scroll = app.inspector.scroll.min(lines.len().saturating_sub(height));
-    if let Some(&line) = cursor.and_then(|c| item_lines.get(c)) {
-        if line < scroll {
+    if let Some((item, &line)) = cursor.and_then(|c| item_lines.get(c).map(|line| (c, line))) {
+        if item < 2 && line + 2 <= height {
+            // The fields of the message are the top of the page: show it from the top.
+            scroll = 0;
+        } else if line < scroll {
             scroll = line;
         } else if line + 2 > scroll + height {
             scroll = line + 2 - height;

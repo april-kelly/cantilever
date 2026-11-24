@@ -2,27 +2,27 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                                      project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                                       ┌ Inspector ─────────────────────────┐
 ┏ Trace · brake · 721/1202 · f follows ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│ 0x0C9 (unnamed)                    │
 ┃  Time     Δ same ID Iface ID       Name             DLC Data                   ┃│                                    │
 ┃  2.938207 9.89 ms   can0  0C9      ?                  8 0F 44 00 00 00 00 00 06┃│ Frame at 2.988422 · 8 bytes        │
 ┃  2.941175 19.70 ms  can0  0CF00400 ?                  8 F0 7D 7D E8 18 00 0F FF┃│ 000: 0E F0 00 00 00 00 00 0B       │
 ┃  2.948280 10.07 ms  can0  0C9      ?                  8 0E DC 00 00 00 00 00 07┃│                                    │
-┃  2.957656 20.19 ms  can0  1A0      BrakeStatus        8 01 B4 00 93 00 FF 00 25┃│ ● brake                            │
-┃  2.958407 10.13 ms  can0  0C9      ?                  8 0E FC 00 00 00 00 00 08┃│   501 frames · 100 Hz · DLC 8      │
-┃  2.961001 19.83 ms  can0  0CF00400 ?                  8 F0 7D 7E F0 18 00 0F FF┃│   period 9.99 ms ± 86 µs           │
-┃  2.968378 9.97 ms   can0  0C9      ?                  8 0F 14 00 00 00 00 00 09┃│   480 payloads · 15 bits change    │
-┃  2.977820 20.16 ms  can0  1A0      BrakeStatus        8 01 B4 00 94 00 FF 00 D1┃│ ● idle                             │
-┃  2.978427 10.05 ms  can0  0C9      ?                  8 0F 04 00 00 00 00 00 0A┃│   500 frames · 100 Hz · DLC 8      │
-┃  2.978786 100.30 ms can0  18FEF100 ?                  8 F3 68 1E 00 C0 FF FF FF┃│   period 10.00 ms ± 88 µs          │
-┃  2.979160 49.93 ms  can0  2F0      ?                  2 80 03                  ┃│   294 payloads · 10 bits change    │
-┃  2.980948 19.95 ms  can0  0CF00400 ?                  8 F0 7D 7F 08 19 00 0F FF┃│                                    │
-┃  2.988422 9.99 ms   can0  0C9      ?                  8 0E F0 00 00 00 00 00 0B┃│ No annotations yet: t tags, n      │
-┃  2.997976 20.16 ms  can0  1A0      BrakeStatus        8 01 B4 00 95 00 FF 00 4C┃│ names, d describes, B opens the bit│
-┃  2.998349 9.93 ms   can0  0C9      ?                  8 0E D8 00 00 00 00 00 0C┃│ inspector.                         │
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│                                    │
-┌ Transport ─────────────────────────────────────────────────────────────────────┐│                                    │
-│ ⏸ PAUSED  x1    00:03.000 / 00:04.998  ━━━━━━━━━━━━━━━━━━━━━━━●─────────────── ││                                    │
+┃  2.957656 20.19 ms  can0  1A0      BrakeStatus        8 01 B4 00 93 00 FF 00 25┃│   tags: (none)                     │
+┃  2.958407 10.13 ms  can0  0C9      ?                  8 0E FC 00 00 00 00 00 08┃│   description: (none)              │
+┃  2.961001 19.83 ms  can0  0CF00400 ?                  8 F0 7D 7E F0 18 00 0F FF┃│                                    │
+┃  2.968378 9.97 ms   can0  0C9      ?                  8 0F 14 00 00 00 00 00 09┃│ ● brake                            │
+┃  2.977820 20.16 ms  can0  1A0      BrakeStatus        8 01 B4 00 94 00 FF 00 D1┃│   501 frames · 100 Hz · DLC 8      │
+┃  2.978427 10.05 ms  can0  0C9      ?                  8 0F 04 00 00 00 00 00 0A┃│   period 9.99 ms ± 86 µs           │
+┃  2.978786 100.30 ms can0  18FEF100 ?                  8 F3 68 1E 00 C0 FF FF FF┃│   480 payloads · 15 bits change    │
+┃  2.979160 49.93 ms  can0  2F0      ?                  2 80 03                  ┃│ ● idle                             │
+┃  2.980948 19.95 ms  can0  0CF00400 ?                  8 F0 7D 7F 08 19 00 0F FF┃│   500 frames · 100 Hz · DLC 8      │
+┃  2.988422 9.99 ms   can0  0C9      ?                  8 0E F0 00 00 00 00 00 0B┃│   period 10.00 ms ± 88 µs          │
+┃  2.997976 20.16 ms  can0  1A0      BrakeStatus        8 01 B4 00 95 00 FF 00 4C┃│   294 payloads · 10 bits change    │
+┃  2.998349 9.93 ms   can0  0C9      ?                  8 0E D8 00 00 00 00 00 0C┃│                                    │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ No annotations yet: t tags, n      │
+┌ Transport ─────────────────────────────────────────────────────────────────────┐│ names, d describes, B opens the bit│
+│ ⏸ PAUSED  x1    00:03.000 / 00:04.998  ━━━━━━━━━━━━━━━━━━━━━━━●─────────────── ││ inspector.                         │
 └────────────────────────────────────────────────────────────────────────────────┘└────────────────────────────────────┘
  Space play/pause  ] faster  → seek  . step  v trace  t tag  n name  d describe  B bits  / filter  ? help

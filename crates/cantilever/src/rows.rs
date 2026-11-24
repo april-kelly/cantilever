@@ -572,7 +572,6 @@ impl App {
             RowKind::Group { pgn, .. } => Some(pgn),
             RowKind::Message { .. } => None,
         };
-        self.inspector.cursor = 0;
         if self.playback.mode == DisplayMode::Single {
             self.apply_mode();
         }

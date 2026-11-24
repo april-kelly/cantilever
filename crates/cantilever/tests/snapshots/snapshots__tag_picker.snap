@@ -2,14 +2,14 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                                      project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                              sort: ID ┌ Inspector ─────────────────────────┐
 ┌ Messages (live state) · brake ─────────────────────────────────────────────────┐│ 0x1A0 BrakeStatus                  │
-│  ID       Name           Count     Hz DLC Data                    Decoded      ││ tags: brake                        │
-│  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C              ││ confidence: Likely  tx: ABS        │
-│  1A0      BrakeStatus      150   49.9   8 01 B4 00 95 00 FF 00 4C PedalPos=90 %││                                    │
-│  2F0      ?                 60   20.0   2 80 03                                ││ Changes when the pedal is pressed. │
-│  3E8      ?                 30   10.0   4 12 34 56 78                          ││ Byte 3 unknown.                    │
+│  ID       Name           Count     Hz DLC Data                    Decoded      ││   tags: brake                      │
+│  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C              ││   description: Changes when the    │
+│  1A0      BrakeStatus      150   49.9   8 01 B4 00 95 00 FF 00 4C PedalPos=90 %││     pedal is pressed. Byte 3       │
+│  2F0      ?                 60   20.0   2 80 03                                ││     unknown.                       │
+│  3E8      ?                 30   10.0   4 12 34 56 78                          ││   confidence: Likely · tx: ABS     │
 │  0CF00400 ?                150   50.1   8 F0 7D 7F 08 19 00 0F FF              ││                                    │
 │  18FEF100 ?                 30   10.0   8 F3 68 1E 00 C0 FF FF FF              ││ ● brake                            │
 │                                                                                ││   250 frames · 50.0 Hz · DLC 8     │
@@ -20,8 +20,8 @@ expression: h.screen()
 │                ┃ ›                                                                                  ┃ 110 µs         │
 │                ┃ [x] ● brake                                                                        ┃ bits change    │
 │                ┃ type to search or name a new tag · Space toggle · Enter apply · Esc cancel         ┃                │
+│                ┃ Del deletes the tag under the cursor from the project                              ┃                │
 │                ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                │
-│                                                                                ││   PedalPos 8|8@1+                  │
 │                                                                                ││     = 90 %                         │
 │                                                                                ││   Pressed 0|1@1+                   │
 │                                                                                ││     = Pressed                      │

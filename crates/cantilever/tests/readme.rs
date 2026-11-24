@@ -68,7 +68,7 @@ fn filter_examples_are_valid() {
 fn documented_commands_exist() {
     let section = README.split_once("### Commands (`:`)").unwrap().1.split_once("###").unwrap().0;
     let known: Vec<&str> =
-        cantilever::actions::COMMANDS.iter().map(|(usage, _)| usage.split_whitespace().next().unwrap()).collect();
+        cantilever::actions::commands().map(|(usage, _)| usage.split_whitespace().next().unwrap()).collect();
     let mut seen = 0;
     for part in section.split('`').skip(1).step_by(2) {
         let word = part.split_whitespace().next().unwrap_or_default();

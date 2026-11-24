@@ -22,6 +22,7 @@ use cantilever_dbc::{ExportInput, ImportOptions, Resolution, export, merge, obse
 use rayon::prelude::*;
 
 use crate::app::{App, CompareSort, DetailState, DisplayMode, Focus, SortKey, StatusKind, View, load_project};
+use crate::help::{self, Help};
 use crate::keymap::{Action, Context};
 use crate::popup::{
     Bits, ColourTarget, Confirm, ConfirmAction, Field, Form, FormKind, LineKind, Mark, Merge, PickItem, Picker,
@@ -33,47 +34,88 @@ use crate::util::{
     TimeSpec, expand_home, fmt_offset, fmt_time, is_dbc, is_project, parse_bitrate, parse_offset, parse_time,
 };
 
-/// The commands of the `:` line, with a one-line description each.
-pub const COMMANDS: &[(&str, &str)] = &[
-    ("w [file]", "save the project (optionally under a new name)"),
-    ("q", "quit; q! discards changes, wq saves first"),
-    ("open <file>...", "add capture files; a .toml project is opened, .dbc files are imported"),
-    ("live [interface|stop]", "capture from a CAN interface as it happens; :live stop ends it"),
-    ("project <file>", "open another project (whatever the file is called)"),
-    ("close [capture]", "remove a capture from the project"),
-    ("reload [capture]", "re-read a capture from disk"),
-    ("split-iface [capture]", "replace a capture by one capture per interface"),
-    ("offset <capture> <time>", "shift a capture on the timeline, e.g. :offset 2 -1.25s"),
-    ("align first|absolute", "start all captures at 0, or keep their real start times"),
-    ("bitrate <capture> <rate>", "set the bus bitrate used for load estimates, e.g. 500k"),
-    ("label <capture> <name>", "rename a capture"),
-    ("goto <time>", "seek, e.g. 1:23.456 or +5s"),
-    ("speed <factor|max>", "set the playback speed"),
-    ("stop", "pause and rewind"),
-    ("filter [expr]", "set or clear the filter; filter save|load|delete <name>"),
-    ("filters", "list saved filters"),
-    ("tags", "manage tags"),
-    ("nodes", "manage nodes (ECUs)"),
-    ("bookmarks", "list bookmarks"),
-    ("name <name>", "name the selected message"),
-    ("tag <tag>", "toggle a tag on the selected message(s)"),
-    ("export dbc [file]", "export annotations as DBC"),
-    ("export compare <file.csv>", "write the comparison table as CSV"),
-    ("export log <file>", "write the current capture as a candump log"),
-    ("import dbc <file>", "merge a DBC file into the project"),
-    ("graph line|histogram|waterfall|auto", "choose the graph of the Signals view for this message"),
-    ("protocol raw|j1939", "choose how 29-bit IDs are interpreted"),
-    ("compare-by id|pgn", "match comparison rows by full ID or by PGN"),
-    ("names <file.csv>", "load PGN/SPN names"),
-    ("apply-names [all]", "label the selected (or every) message from the name table"),
-    ("j1939-nodes", "create nodes from address claims"),
-    ("claims", "show J1939 address claims"),
-    ("tp on|off", "collapse J1939 transport sessions in the trace"),
-    ("errors", "show malformed lines of the current capture"),
-    ("set <option> <value>", "theme, fps, rate-threshold, byte-order"),
-    ("undo / redo", "undo or redo an annotation edit"),
-    ("help", "show key bindings and commands"),
+/// The commands of the `:` line by subject, each with its usage and a
+/// one-line description.
+pub const COMMAND_GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Project and files",
+        &[
+            ("w [file]", "save the project (optionally under a new name)"),
+            ("q", "quit; q! discards changes, wq saves first"),
+            ("open <file>...", "add capture files; a .toml project is opened, .dbc files are imported"),
+            ("project <file>", "open another project (whatever the file is called)"),
+            ("export dbc [file]", "export annotations as DBC"),
+            ("export compare <file.csv>", "write the comparison table as CSV"),
+            ("export log <file>", "write the current capture as a candump log"),
+            ("import dbc <file>", "merge a DBC file into the project"),
+        ],
+    ),
+    (
+        "Captures",
+        &[
+            ("live [interface|stop]", "capture from a CAN interface as it happens; :live stop ends it"),
+            ("close [capture]", "remove a capture from the project"),
+            ("reload [capture]", "re-read a capture from disk"),
+            ("split-iface [capture]", "replace a capture by one capture per interface"),
+            ("offset <capture> <time>", "shift a capture on the timeline, e.g. :offset 2 -1.25s"),
+            ("align first|absolute", "start all captures at 0, or keep their real start times"),
+            ("bitrate <capture> <rate>", "set the bus bitrate used for load estimates, e.g. 500k"),
+            ("label <capture> <name>", "rename a capture"),
+            ("errors", "show malformed lines of the current capture"),
+        ],
+    ),
+    (
+        "Playback",
+        &[
+            ("goto <time>", "seek, e.g. 1:23.456 or +5s"),
+            ("speed <factor|max>", "set the playback speed"),
+            ("stop", "pause and rewind"),
+        ],
+    ),
+    (
+        "Filter",
+        &[
+            ("filter [expr]", "set or clear the filter; filter save|load|delete <name>"),
+            ("filters", "list saved filters"),
+        ],
+    ),
+    (
+        "Annotations",
+        &[
+            ("name <name>", "name the selected message"),
+            ("tag <tag>", "toggle a tag on the selected message(s)"),
+            ("tags", "manage tags: rename, merge, recolour, describe, delete"),
+            ("nodes", "manage nodes (ECUs)"),
+            ("bookmarks", "list bookmarks"),
+            ("undo / redo", "undo or redo an annotation edit"),
+        ],
+    ),
+    (
+        "J1939",
+        &[
+            ("protocol raw|j1939", "choose how 29-bit IDs are interpreted"),
+            ("compare-by id|pgn", "match comparison rows by full ID or by PGN"),
+            ("names <file.csv>", "load PGN/SPN names"),
+            ("apply-names [all]", "label the selected (or every) message from the name table"),
+            ("j1939-nodes", "create nodes from address claims"),
+            ("claims", "show J1939 address claims"),
+            ("tp on|off", "collapse J1939 transport sessions in the trace"),
+        ],
+    ),
+    (
+        "Views and settings",
+        &[
+            ("graph line|histogram|waterfall|auto", "choose the graph of the Signals view for this message"),
+            ("set <option> <value>", "theme, fps, rate-threshold, byte-order"),
+            ("help [words]", "show the keys and commands, or search them for the words"),
+        ],
+    ),
 ];
+
+/// Every command of the `:` line: its usage and a one-line description.
+pub fn commands() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COMMAND_GROUPS.iter().flat_map(|(_, commands)| commands.iter().copied())
+}
 
 fn item(label: &str, detail: String, colour: Option<Colour>, mark: Mark) -> PickItem {
     PickItem { label: label.to_string(), detail, colour, mark }
@@ -83,6 +125,7 @@ impl App {
     /// Key-binding context of the current view.
     pub fn context(&self) -> Context {
         match self.view {
+            View::Capture => Context::Capture,
             View::Playback => Context::Playback,
             View::Compare => Context::Compare,
             View::Signals => Context::Signals,
@@ -99,6 +142,7 @@ impl App {
     /// Move the cursor of the focused table by `delta` rows (positive = down).
     pub fn move_rows(&mut self, delta: isize) {
         if self.focus == Focus::Inspector {
+            self.sync_inspector();
             let n = self.inspector_items().len();
             if n > 0 {
                 self.inspector.cursor = (self.inspector.cursor as isize + delta).clamp(0, n as isize - 1) as usize;
@@ -106,6 +150,17 @@ impl App {
             return;
         }
         match self.view {
+            View::Capture => {
+                let on_interfaces = self.on_interfaces();
+                let ui = &mut self.capture_ui;
+                let (cursor, n) = match on_interfaces {
+                    true => (&mut ui.iface, ui.interfaces.len()),
+                    false => (&mut ui.cursor, self.slots.len()),
+                };
+                if n > 0 {
+                    *cursor = (*cursor as isize + delta).clamp(0, n as isize - 1) as usize;
+                }
+            }
             View::Signals => self.move_signal_cursor(delta),
             View::Compare => {
                 let rows = self.compare_rows();
@@ -122,7 +177,6 @@ impl App {
                 let row = &table.rows[rows[next]];
                 self.compare.cursor = Some(row.key);
                 self.sel_key = Some(row.first_key());
-                self.inspector.cursor = 0;
             }
             View::Playback => {
                 let strip = self.focus_strip();
@@ -152,9 +206,14 @@ impl App {
         if self.view == View::Signals {
             return;
         }
-        let strips = if self.view == View::Playback { self.strips().len().max(1) } else { 1 };
-        let mut order: Vec<Focus> = (0..strips).map(Focus::Main).collect();
-        if self.inspector.visible {
+        let panes = match self.view {
+            View::Playback => self.strips().len().max(1),
+            // The captures, and the interfaces to capture more from.
+            View::Capture => 2,
+            _ => 1,
+        };
+        let mut order: Vec<Focus> = (0..panes).map(Focus::Main).collect();
+        if self.inspector.visible && self.view != View::Capture {
             order.push(Focus::Inspector);
         }
         let pos = order.iter().position(|f| *f == self.focus).unwrap_or(0);
@@ -174,10 +233,21 @@ impl App {
     /// Perform a key-bound action.
     pub fn dispatch(&mut self, action: Action) {
         use Action::*;
+        // The Capture view is about captures: what is done to a message has
+        // no message on screen to be done to there.
+        if self.view == View::Capture && action.needs_message() {
+            let key = |action| self.keymap.hint(Context::Capture, action).unwrap_or_default();
+            let (playback, compare, signals) = (key(ViewPlayback), key(ViewCompare), key(ViewSignals));
+            self.info(format!(
+                "That works on messages: see Playback ({playback}), Compare ({compare}) or Signals ({signals})"
+            ));
+            return;
+        }
         match action {
             Quit => self.request_quit(),
             Help => self.open_help(),
             Save => self.save(),
+            ViewCapture => self.enter_capture(),
             ViewPlayback => {
                 self.view = View::Playback;
                 self.focus = Focus::Main(0);
@@ -210,6 +280,49 @@ impl App {
                 }
             }
             CaptureSelector => self.open_captures(),
+            CaptureToggle => {
+                if let Some(slot) = self.need_capture() {
+                    self.toggle_capture(slot);
+                }
+            }
+            CaptureSettings => {
+                if let Some(slot) = self.need_capture() {
+                    self.open_capture_settings(slot);
+                }
+            }
+            CaptureReload => {
+                if let Some(slot) = self.need_capture() {
+                    self.reload_capture(slot);
+                }
+            }
+            CaptureRelocate => {
+                if let Some(slot) = self.need_capture() {
+                    self.ask_relocate(slot);
+                }
+            }
+            CaptureSplit => {
+                if let Some(slot) = self.need_capture()
+                    && let Err(e) = self.split_interfaces(slot)
+                {
+                    self.error(e);
+                }
+            }
+            CaptureInfo => {
+                if let Some(slot) = self.need_capture() {
+                    self.capture_info(slot);
+                }
+            }
+            CaptureExport => {
+                if let Some(slot) = self.need_capture() {
+                    self.ask_export_log(slot);
+                }
+            }
+            CaptureRemove => {
+                if let Some(slot) = self.need_capture() {
+                    self.ask_remove_capture(slot);
+                }
+            }
+            ToggleTimeAlign => self.toggle_time_align(),
             Undo => self.undo(),
             Redo => self.redo(),
             Cancel => self.cancel(),
@@ -245,7 +358,7 @@ impl App {
                     let by = if self.compare.by == CompareBy::Id { CompareBy::Pgn } else { CompareBy::Id };
                     self.set_compare_by(by);
                 }
-                View::Signals => {}
+                View::Signals | View::Capture => {}
             },
             TogglePlay => {
                 if self.engine.source_count() == 0 {
@@ -319,12 +432,12 @@ impl App {
                     self.compare.reverse = false;
                     self.info(format!("Sorted by {}", self.compare.sort.name()));
                 }
-                View::Signals => {}
+                View::Signals | View::Capture => {}
             },
             ReverseSort => match self.view {
                 View::Playback => self.playback.reverse = !self.playback.reverse,
                 View::Compare => self.compare.reverse = !self.compare.reverse,
-                View::Signals => {}
+                View::Signals | View::Capture => {}
             },
             ToggleStatic => {
                 self.playback.hide_static = !self.playback.hide_static;
@@ -337,7 +450,10 @@ impl App {
                     DisplayMode::Stacked => DisplayMode::Merged,
                     DisplayMode::Merged => DisplayMode::Single,
                 };
-                self.focus = Focus::Main(0);
+                // The strips are other ones now; the panes of the Capture view are not.
+                if self.view != View::Capture {
+                    self.focus = Focus::Main(0);
+                }
                 self.apply_mode();
                 self.info(format!("{} view", self.playback.mode.name()));
             }
@@ -347,12 +463,15 @@ impl App {
             PrevCapture if self.view == View::Signals => self.cycle_signals_capture(-1),
             NextCapture => self.cycle_capture(1),
             PrevCapture => self.cycle_capture(-1),
+            SetReference if self.view == View::Capture => {
+                if let Some(slot) = self.need_capture() {
+                    self.set_reference(slot);
+                }
+            }
             SetReference => {
                 self.ensure_compare();
                 if let Some(&slot) = self.compare.table_slots.get(self.compare.col) {
-                    self.compare.reference = Some(self.slots[slot].uid);
-                    self.compare.dirty = true;
-                    self.info(format!("Reference capture: {}", self.label(slot)));
+                    self.set_reference(slot);
                 }
             }
             CyclePreset => {
@@ -410,7 +529,7 @@ impl App {
         } else if self.view == View::Signals && self.signals.zoom > 0 {
             self.signals.zoom = 0;
             self.info("Showing the whole capture");
-        } else if self.focus == Focus::Inspector {
+        } else if self.focus == Focus::Inspector || self.on_interfaces() {
             self.focus = Focus::Main(0);
         } else if !self.marked.is_empty() {
             self.marked.clear();
@@ -432,11 +551,13 @@ impl App {
                 // The Inspector shows for as long as it has the focus, also when it is hidden otherwise.
                 if self.sel_key.is_some() {
                     self.focus = Focus::Inspector;
-                    self.inspector.cursor = 0;
+                    self.inspector.key = self.sel_key;
+                    self.inspector.cursor = self.inspector_home();
                 }
             }
             View::Compare => self.open_detail(),
             View::Signals => self.open_signal_action(),
+            View::Capture => self.activate_capture_view(),
         }
     }
 
@@ -828,48 +949,113 @@ impl App {
         self.sel_key
     }
 
-    /// Signals and notes listed in the Inspector, in display order.
+    /// What the Inspector's cursor moves through, in display order: the tags
+    /// and the description of the selected message, its signals and its notes.
     pub fn inspector_items(&self) -> Vec<InspectorItem> {
-        let Some(m) = self.sel_key.and_then(|k| self.project.annotation(k)) else { return Vec::new() };
-        (0..m.signals.len())
-            .map(InspectorItem::Signal)
-            .chain(m.byte_notes.keys().map(|s| InspectorItem::Note(*s)))
-            .collect()
+        let Some(key) = self.sel_key else { return Vec::new() };
+        let mut items = vec![InspectorItem::Tags, InspectorItem::Description];
+        if let Some(m) = self.project.annotation(key) {
+            items.extend((0..m.signals.len()).map(InspectorItem::Signal));
+            items.extend(m.byte_notes.keys().map(|s| InspectorItem::Note(*s)));
+        }
+        items
     }
 
-    /// The signal or note an action refers to: the one under the Inspector's
-    /// cursor, or the signal under the cursor of the Signals view.
-    fn inspector_item(&self) -> Option<InspectorItem> {
+    /// Where the Inspector's cursor starts for a message: on its first signal
+    /// or note when it has any, which are what is gone to most, and on its
+    /// tags otherwise. The fields of the message itself are above that.
+    fn inspector_home(&self) -> usize {
+        let items = self.inspector_items();
+        items.iter().position(|i| matches!(i, InspectorItem::Signal(_) | InspectorItem::Note(_))).unwrap_or(0)
+    }
+
+    /// The Inspector's cursor, as an index into [`App::inspector_items`] of
+    /// the message that is selected now.
+    pub fn inspector_cursor(&self) -> usize {
+        let cursor = if self.inspector.key == self.sel_key { self.inspector.cursor } else { self.inspector_home() };
+        cursor.min(self.inspector_items().len().saturating_sub(1))
+    }
+
+    /// Keep the Inspector's cursor on an item of the selected message: another
+    /// message has items of its own, so the cursor starts over there.
+    pub fn sync_inspector(&mut self) {
+        let cursor = self.inspector_cursor();
+        if self.inspector.key != self.sel_key {
+            self.inspector.key = self.sel_key;
+            self.inspector.scroll = 0;
+        }
+        self.inspector.cursor = cursor;
+    }
+
+    /// What an action refers to: the item under the Inspector's cursor, or
+    /// the signal under the cursor of the Signals view.
+    pub(crate) fn inspector_item(&self) -> Option<InspectorItem> {
         if self.view == View::Signals {
             return self.signals_signal().map(InspectorItem::Signal);
         }
-        (self.focus == Focus::Inspector).then(|| self.inspector_items().get(self.inspector.cursor).copied()).flatten()
+        (self.focus == Focus::Inspector).then(|| self.inspector_items().get(self.inspector_cursor()).copied()).flatten()
     }
 
     fn edit_inspector_item(&mut self) {
         let Some(key) = self.sel_key else { return };
-        match self.inspector_items().get(self.inspector.cursor).copied() {
+        match self.inspector_item() {
+            Some(InspectorItem::Tags) => self.open_tag_picker(),
             Some(InspectorItem::Signal(i)) => self.open_signal_form(key, Some(i), None),
             Some(InspectorItem::Note(span)) => self.open_note(key, span),
-            None => self.open_describe(),
+            Some(InspectorItem::Description) | None => self.open_describe(),
         }
     }
 
-    /// Delete the signal or note under the Inspector cursor.
+    /// Delete what is under the Inspector's cursor: a signal, a note, the
+    /// description of the message, or the tags it carries (the tags
+    /// themselves stay in the project).
     pub fn delete_inspector_item(&mut self) {
         let (Some(key), Some(item)) = (self.sel_key, self.inspector_item()) else { return };
+        let id = key.id_hex();
+        let ann = self.project.annotation(key);
+        // What the undo step is called, and what is said about it.
+        let (label, said) = match item {
+            InspectorItem::Tags => {
+                let tags: Vec<&str> = ann.into_iter().flat_map(|m| &m.tags).map(String::as_str).collect();
+                match tags.as_slice() {
+                    [] => {
+                        self.info("This message carries no tags");
+                        return;
+                    }
+                    [one] => ("remove tag", Some(format!("Removed the tag `{one}` from 0x{id}"))),
+                    many => {
+                        ("remove tags", Some(format!("Removed {} tags from 0x{id}: {}", many.len(), many.join(", "))))
+                    }
+                }
+            }
+            InspectorItem::Description => {
+                if ann.is_none_or(|m| m.description.is_none()) {
+                    self.info("This message has no description");
+                    return;
+                }
+                ("remove description", Some(format!("Removed the description of 0x{id}")))
+            }
+            InspectorItem::Signal(_) | InspectorItem::Note(_) => ("delete", None),
+        };
         let edit = Edit::message(&self.project, key, |m| match item {
+            InspectorItem::Tags => m.tags.clear(),
+            InspectorItem::Description => m.description = None,
             InspectorItem::Signal(i) if i < m.signals.len() => {
                 m.signals.remove(i);
             }
             InspectorItem::Note(span) => {
                 m.byte_notes.remove(&span);
             }
-            _ => {}
+            InspectorItem::Signal(_) => {}
         });
-        self.commit("delete", edit);
-        let n = self.inspector_items().len();
-        self.inspector.cursor = self.inspector.cursor.min(n.saturating_sub(1));
+        if self.commit(label, edit)
+            && let Some(said) = said
+        {
+            let undo =
+                self.keymap.hint(self.context(), Action::Undo).map(|k| format!(" ({k} undoes)")).unwrap_or_default();
+            self.info(format!("{said}{undo}"));
+        }
+        self.sync_inspector();
     }
 
     /// Flip the export flag of the signal under the Inspector cursor.
@@ -899,6 +1085,8 @@ impl App {
     pub fn open_tag_picker(&mut self) {
         let (keys, signal) = match (self.sel_key, self.inspector_item()) {
             (Some(key), Some(InspectorItem::Signal(i))) => (vec![key], Some(i)),
+            // On the tags of the Inspector: those of the message it shows, whatever is marked.
+            (Some(key), Some(InspectorItem::Tags)) => (vec![key], None),
             _ => (self.target_keys(), None),
         };
         if keys.is_empty() {
@@ -937,8 +1125,28 @@ impl App {
             &title,
             PickerKind::Tags { keys, signal },
             items,
-            "type to search or name a new tag · Space toggle · Enter apply · Esc cancel",
+            "type to search or name a new tag · Space toggle · Enter apply · Esc cancel\n\
+             Del deletes the tag under the cursor from the project",
         )));
+    }
+
+    /// Ask whether to delete a tag from the project, saying how much carries it.
+    pub fn ask_delete_tag(&mut self, name: &str) {
+        let question = match self.project.tag_usage(name) {
+            0 => format!("Delete the tag `{name}`? No message or signal carries it."),
+            1 => format!("Delete the tag `{name}` and remove it from 1 place?"),
+            n => format!("Delete the tag `{name}` and remove it from {n} places?"),
+        };
+        let undo = self.keymap.hint(self.context(), Action::Undo).unwrap_or_else(|| ":undo".to_string());
+        self.popups.push(Popup::Confirm(Confirm {
+            title: "Delete tag".into(),
+            lines: vec![
+                (LineKind::Normal, question),
+                (LineKind::Dim, format!("Undo ({undo}) brings it back, wherever it was.")),
+            ],
+            options: vec![('y', "delete".into(), ConfirmAction::DeleteTag(name.to_string()))],
+            scroll: 0,
+        }));
     }
 
     pub fn open_rename(&mut self) {
@@ -962,7 +1170,7 @@ impl App {
                 self.open_text(title, &text, Some(sig.confidence), TextTarget::Signal { key, index });
             }
             Some(InspectorItem::Note(span)) => self.open_note(key, span),
-            None => {
+            Some(InspectorItem::Tags | InspectorItem::Description) | None => {
                 let m = self.project.annotation(key);
                 let text = m.and_then(|m| m.description.clone()).unwrap_or_default();
                 let conf = m.map_or(Confidence::Unknown, |m| m.confidence);
@@ -1217,7 +1425,7 @@ impl App {
             "Captures",
             PickerKind::Captures,
             items,
-            "Enter show · Space in/out of Stacked+Merged · a add · l live · e settings · r reload · R relocate · s split ifaces · * reference · i info · d remove",
+            "Enter show · Space in/out of Stacked+Merged · a add · l live · e settings · r reload · R relocate · s split · * reference · i info · w write log · d remove",
         );
         picker.cursor = self.current.min(self.slots.len().saturating_sub(1));
         self.popups.push(Popup::Picker(picker));
@@ -1489,14 +1697,40 @@ impl App {
                 }
             }
             ConfirmAction::RemoveCapture(uid) => {
+                // A capture that is being recorded is finished first: its file is whole
+                // (and when nothing was heard, there is no capture left to remove).
+                if let Some(slot) = self.slot_by_uid(uid).filter(|&slot| self.is_recording(slot)) {
+                    self.stop_live(slot, None);
+                }
                 if let Some(slot) = self.slot_by_uid(uid) {
                     self.remove_capture(slot);
                 }
             }
             ConfirmAction::StopLive => self.stop_all_live(),
+            ConfirmAction::StopLiveOf(uid) => {
+                if let Some(slot) = self.slot_by_uid(uid) {
+                    self.stop_live(slot, None);
+                }
+            }
             ConfirmAction::DeleteTag(name) => {
+                let uses = self.project.tag_usage(&name);
                 let edit = Edit::diff(&self.project, |p| p.delete_tag(&name));
-                self.commit("delete tag", edit);
+                if self.commit("delete tag", edit) {
+                    // A tag picker that is open no longer offers it, and so cannot bring it back.
+                    for popup in &mut self.popups {
+                        if let Popup::Picker(p) = popup
+                            && matches!(p.kind, PickerKind::Tags { .. })
+                        {
+                            p.items.retain(|i| i.label != name);
+                            p.refilter();
+                        }
+                    }
+                    self.info(match uses {
+                        0 => format!("Deleted the tag `{name}`"),
+                        1 => format!("Deleted the tag `{name}` and removed it from 1 place"),
+                        n => format!("Deleted the tag `{name}` and removed it from {n} places"),
+                    });
+                }
             }
             ConfirmAction::DeleteNode(name) => {
                 let edit = Edit::diff(&self.project, |p| {
@@ -1588,89 +1822,20 @@ impl App {
 
     // ------------------------------------------------------------------ help
 
+    /// Open the help on the tab of the view it is asked for in; in the
+    /// Inspector, where what is done is annotating, on that.
     pub fn open_help(&mut self) {
-        let mut lines: Vec<(LineKind, String)> = Vec::new();
-        let ctx = self.context();
-        let (name, own) = match ctx {
-            Context::Compare => ("Compare view", Context::Compare),
-            Context::Signals => ("Signals view (the selected message, plotted)", Context::Signals),
-            _ => ("Playback view", Context::Playback),
-        };
-        lines.push((LineKind::Heading, name.to_string()));
-        for (keys, action) in self.keymap.bindings(own) {
-            lines.push((LineKind::Binding, format!("{keys}\t{}", action.describe())));
-        }
-        if ctx == Context::Signals {
-            for (k, d) in [
-                ("↑ ↓", "select a signal, or a byte without one (any edit makes it one)"),
-                ("Enter / S", "all properties of the signal in one dialog"),
-                ("d", "describe the signal"),
-                ("B", "bit inspector: select bits, then S makes a signal of them"),
-                ("u / Ctrl-r", "undo / redo: every change here is one step"),
-                ("Esc", "show the whole capture again"),
-            ] {
-                lines.push((LineKind::Binding, format!("{k}\t{d}")));
-            }
-        }
-        if ctx == Context::Compare {
-            lines.push((LineKind::Heading, "Message diff (Enter on a row)".into()));
-            for (k, d) in [
-                ("← → ↑ ↓", "move the bit cursor (shared by all captures)"),
-                ("v / V", "select bits / whole bytes"),
-                ("o", "interpret the selection as Intel or Motorola"),
-                ("S", "create a signal over the selected bits"),
-                ("d", "attach a note to the selected bits"),
-                ("{ }", "scroll capture columns"),
-                ("Tab", "next member ID (rows grouped by PGN)"),
-                ("Esc", "back to the table"),
-            ] {
-                lines.push((LineKind::Binding, format!("{k}\t{d}")));
-            }
-        }
-        lines.push((LineKind::Heading, "Everywhere".into()));
-        for (keys, action) in self.keymap.global_bindings(own) {
-            lines.push((LineKind::Binding, format!("{keys}\t{}", action.describe())));
-        }
-        lines.push((LineKind::Heading, "Inspector (Tab to focus)".into()));
-        for (k, d) in [
-            ("↑ ↓", "select a signal or note"),
-            ("Enter / S", "edit it"),
-            ("d", "describe the signal (multi-line) or edit the note"),
-            ("t", "tag the signal"),
-            ("e", "toggle whether the signal is exported"),
-            ("x / Del", "delete it"),
-        ] {
-            lines.push((LineKind::Binding, format!("{k}\t{d}")));
-        }
-        lines.push((LineKind::Heading, "Bit inspector (B)".into()));
-        for (k, d) in [
-            ("← → ↑ ↓ / h j k l", "move the bit cursor"),
-            ("v / V", "select bits / whole bytes"),
-            ("o", "toggle Intel / Motorola for the selection"),
-            ("S", "new signal from the selection, or edit the signal under the cursor"),
-            ("d", "note on the selection"),
-            ("x", "delete the signal or note under the cursor"),
-            ("Tab / a", "next suggestion / accept it"),
-            ("c", "use payloads from the next capture"),
-            ("Space , .", "play/pause and step while inspecting"),
-        ] {
-            lines.push((LineKind::Binding, format!("{k}\t{d}")));
-        }
-        lines.push((LineKind::Heading, "Filter syntax (/)".into()));
-        for l in [
-            "id:0x100-0x1FF  ext  std  fd  tag:brake  -tag:ignore  named  unnamed  annotated",
-            "iface:can1  capture:idle  changing  static  rate>10  count<100  dlc:8  conf:guess",
-            "data[1]&0x80  data[0]=0x10  pgn:0xFEF1  sa:0x00  da:0xFF  prio:<4  \"free text\"",
-            "terms are ANDed, | ORs, - negates, ( ) group; numbers after id: are hex",
-        ] {
-            lines.push((LineKind::Normal, l.to_string()));
-        }
-        lines.push((LineKind::Heading, "Commands (:)".into()));
-        for (c, d) in COMMANDS {
-            lines.push((LineKind::Binding, format!(":{c}\t{d}")));
-        }
-        lines.push((LineKind::Dim, "Keys can be changed in ~/.config/cantilever/config.toml".into()));
-        self.popups.push(Popup::info("Help", lines));
+        let origin = self.context();
+        let tab = if self.focus == Focus::Inspector { help::ANNOTATE } else { help::tab_of(origin) };
+        self.open_help_on(tab, "");
+    }
+
+    /// Open the help on the tab called `tab`, searching it for `words` when
+    /// there are any.
+    pub fn open_help_on(&mut self, tab: &str, words: &str) {
+        let mut help = Help::new(&self.keymap, self.context(), tab);
+        help.query.set(words.trim());
+        self.popups.push(Popup::Help(Box::new(help)));
     }
 
     // -------------------------------------------------------------- commands
@@ -1755,13 +1920,12 @@ impl App {
                 self.info(format!("{} offset {}", self.label(slot), fmt_offset(offset)));
             }
             "align" => {
-                self.project.time_align = match args.first().copied() {
+                let align = match args.first().copied() {
                     Some("first") | Some("first-frame") => TimeAlign::FirstFrame,
                     Some("absolute") | Some("abs") => TimeAlign::Absolute,
                     _ => return Err("usage: :align first|absolute".into()),
                 };
-                self.dirty = true;
-                self.update_shifts();
+                self.set_time_align(align);
             }
             "bitrate" => {
                 need(2, "bitrate <capture> <rate>   e.g. :bitrate 1 500k")?;
@@ -1919,14 +2083,15 @@ impl App {
                 };
                 self.filter_gen += 1;
             }
-            "errors" => self.show_errors()?,
+            "errors" => self.show_errors(self.current)?,
             "set" => {
                 need(2, "set <option> <value>")?;
                 self.set_option(args[0], args[1])?;
             }
             "undo" | "u" => self.undo(),
             "redo" => self.redo(),
-            "help" | "h" => self.open_help(),
+            "help" | "h" if rest.is_empty() => self.open_help(),
+            "help" | "h" => self.open_help_on(help::tab_of(self.context()), rest),
             other => return Err(format!("unknown command `{other}` (:help lists them)")),
         }
         Ok(())
@@ -2009,7 +2174,7 @@ impl App {
 
     /// Write a capture as a candump log. Large captures are written on a
     /// worker thread; either way the file only appears once it is complete.
-    fn export_log(&mut self, slot: usize, path: &Path) -> Result<(), String> {
+    pub(crate) fn export_log(&mut self, slot: usize, path: &Path) -> Result<(), String> {
         let cap = self.capture(slot).cloned().ok_or("the capture is not loaded")?;
         let path = path.to_path_buf();
         let frames = cap.frames.len();
@@ -2129,8 +2294,8 @@ impl App {
         Ok(())
     }
 
-    fn show_errors(&mut self) -> Result<(), String> {
-        let slot = self.current;
+    /// List the malformed lines of the capture in `slot`.
+    pub(crate) fn show_errors(&mut self, slot: usize) -> Result<(), String> {
         let cap = self.capture(slot).cloned().ok_or("no capture is loaded")?;
         let mut lines = vec![(
             LineKind::Heading,
@@ -2196,8 +2361,7 @@ impl App {
         if text.contains(char::is_whitespace) {
             return Vec::new();
         }
-        let mut names: Vec<String> = COMMANDS
-            .iter()
+        let mut names: Vec<String> = commands()
             .flat_map(|(c, _)| c.split(" / ").map(|s| s.split_whitespace().next().unwrap_or("").to_string()))
             .filter(|c| c.starts_with(text))
             .collect();
@@ -2219,6 +2383,10 @@ impl App {
 /// An entry of the Inspector's list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InspectorItem {
+    /// The tags of the message.
+    Tags,
+    /// The description of the message.
+    Description,
     Signal(usize),
     Note(cantilever_core::project::BitSpan),
 }

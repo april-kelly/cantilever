@@ -2,16 +2,16 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                                       project: untitled
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                           project: untitled
  Capture: ● brake ▾ Single   filter: (none)                                                                    sort: ID
 ┏ Messages (live state) · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃  ID       Name                       Tags           Count     Hz DLC Data                                            ┃
-┃  0C9      ?                                           301    100   8 0E D8 00 00 00 00 00 0C                         ┃
-┃  1A0      ?                                           150   49.9   8 01 B4 00 95 00 FF 00 4C                         ┃
-┃  2F0      ?                                            60   20.0   2 80 03                                           ┃
-┃  3E8      ?                                            30   10.0   4 12 34 56 78                                     ┃
-┃  0CF00400 ?                                           150   50.1   8 F0 7D 7F 08 19 00 0F FF                         ┃
-┃  18FEF100 ?                                            30   10.0   8 F3 68 1E 00 C0 FF FF FF                         ┃
+┃  ID       Name                       Tags                       Count     Hz DLC Data                                ┃
+┃  0C9      ?                                                       301    100   8 0E D8 00 00 00 00 00 0C             ┃
+┃  1A0      ?                                                       150   49.9   8 01 B4 00 95 00 FF 00 4C             ┃
+┃  2F0      ?                                                        60   20.0   2 80 03                               ┃
+┃  3E8      ?                                                        30   10.0   4 12 34 56 78                         ┃
+┃  0CF00400 ?                                                       150   50.1   8 F0 7D 7F 08 19 00 0F FF             ┃
+┃  18FEF100 ?                                                        30   10.0   8 F3 68 1E 00 C0 FF FF FF             ┃
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃
 ┃                                                                                                                      ┃

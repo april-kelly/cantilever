@@ -2,7 +2,9 @@
 //! writes back is layout information (for mouse hit-testing and paging).
 
 pub mod bits;
+pub mod capture;
 pub mod compare;
+pub mod help;
 pub mod inspector;
 pub mod playback;
 pub mod popups;
@@ -14,7 +16,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::widgets::{Block, BorderType, Borders};
 
-use crate::app::{App, Focus, StatusKind, View};
+use crate::actions::InspectorItem;
+use crate::app::{App, DisplayMode, Focus, StatusKind, View};
 use crate::keymap::{Action, Context};
 use crate::popup::{Place, Popup, PromptKind};
 use crate::theme::Theme;
@@ -85,6 +88,30 @@ pub fn capture_label(buf: &mut Buffer, app: &App, x: u16, y: u16, width: u16, sl
     x
 }
 
+/// Name the captures on display at the start of the row under the tabs, the
+/// way every view with such a row does: `Capture: ● brake ▾ Single`.
+/// Returns the column after it.
+pub fn shown_captures(buf: &mut Buffer, app: &App, area: Rect) -> u16 {
+    let theme = app.theme;
+    let mut x = put(buf, area.x + 1, area.y, area.width, "Capture: ", theme.dim());
+    let active = app.active_slots();
+    if active.is_empty() {
+        x = put(buf, x, area.y, area.right().saturating_sub(x), "(none)", theme.dim());
+    }
+    for (i, &slot) in active.iter().enumerate() {
+        if i > 0 {
+            x = put(buf, x, area.y, 3, " + ", theme.dim());
+        }
+        let style = if slot == app.current { theme.title() } else { theme.text() };
+        x = capture_label(buf, app, x, area.y, area.right().saturating_sub(x), slot, style);
+    }
+    let ready = app.ready_slots().len();
+    if ready > 1 || app.playback.mode != DisplayMode::Single {
+        x = put(buf, x + 1, area.y, 16, &format!("▾ {}", app.playback.mode.name()), theme.dim());
+    }
+    x
+}
+
 /// A rectangle of at most `w` x `h` centred in `area`.
 pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
@@ -113,13 +140,16 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         View::Compare => body.width >= INSPECTOR_MIN_WIDTH + compare::min_width(app.ready_slots().len()),
         // The graph wants every column, and says itself what the Inspector would.
         View::Signals => false,
+        // Captures, not messages: there is nothing for the Inspector to show.
+        View::Capture => false,
     };
     // Shown when asked for and there is room, and whenever it has the focus.
+    let has_inspector = matches!(app.view, View::Playback | View::Compare);
     let show_inspector =
-        !detail_open && app.view != View::Signals && ((app.inspector.visible && fits) || app.focus == Focus::Inspector);
+        !detail_open && has_inspector && ((app.inspector.visible && fits) || app.focus == Focus::Inspector);
     let (main, side) = if show_inspector && body.width > INSPECTOR_MIN_WIDTH + 30 {
         let width = match app.view {
-            View::Playback | View::Signals => inspector_width(body.width),
+            View::Playback | View::Signals | View::Capture => inspector_width(body.width),
             // The comparison table takes what it needs first.
             View::Compare => body
                 .width
@@ -132,6 +162,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         (body, None)
     };
     match app.view {
+        View::Capture => capture::draw(frame, app, main),
         View::Playback => playback::draw(frame, app, main),
         View::Compare => compare::draw(frame, app, main),
         View::Signals => signals::draw(frame, app, main),
@@ -148,9 +179,12 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
     let theme = app.theme;
     let buf = frame.buffer_mut();
     let mut x = put(buf, area.x, area.y, area.width, " cantilever ", theme.title());
-    for (view, label) in
-        [(View::Playback, " 1 Playback "), (View::Compare, " 2 Compare "), (View::Signals, " 3 Signals ")]
-    {
+    for (view, label) in [
+        (View::Capture, " 0 Capture "),
+        (View::Playback, " 1 Playback "),
+        (View::Compare, " 2 Compare "),
+        (View::Signals, " 3 Signals "),
+    ] {
         let style = if app.view == view { theme.selected().patch(theme.accent()) } else { theme.dim() };
         let start = x;
         x = put(buf, x, area.y, area.right().saturating_sub(x), label, style);
@@ -162,15 +196,26 @@ fn draw_tabs(frame: &mut Frame, app: &mut App, area: Rect) {
         Some(p) => p.file_name().map(|n| n.to_string_lossy().replace(".cantilever.toml", "")).unwrap_or_default(),
         None => "untitled".to_string(),
     };
-    let mut right = format!("project: {name}{}", if app.dirty { "*" } else { "" });
-    if app.is_j1939() {
-        right.push_str("  J1939");
-    }
-    if !app.marked.is_empty() {
-        right = format!("{} marked  {right}", app.marked.len());
-    }
-    let w = right.chars().count() as u16 + 1;
-    if area.width > x - area.x + w {
+    let star = if app.dirty { "*" } else { "" };
+    let protocol = if app.is_j1939() { "  J1939" } else { "" };
+    let marked = if app.marked.is_empty() { String::new() } else { format!("{} marked  ", app.marked.len()) };
+    // As much of it as there is room for beside the tabs: in full, without
+    // the word, or with the name cut short. That it is unsaved stays in sight.
+    let room = area.right().saturating_sub(x + 1) as usize;
+    let fits = |text: &str| text.chars().count() <= room;
+    let full = format!("{marked}project: {name}{star}{protocol}");
+    let bare = format!("{marked}{name}{star}{protocol}");
+    let right = if fits(&full) {
+        full
+    } else if fits(&bare) {
+        bare
+    } else {
+        let keep = room.saturating_sub(bare.chars().count() - name.chars().count() + 1);
+        let cut: String = name.chars().take(keep).collect();
+        if keep >= 3 { format!("{marked}{cut}…{star}{protocol}") } else { String::new() }
+    };
+    let w = if right.is_empty() { 0 } else { right.chars().count() as u16 + 1 };
+    if w > 0 {
         put(buf, area.right() - w, area.y, w, &right, theme.dim());
     }
     // Whatever is on display: that something is being recorded is said on every screen.
@@ -244,15 +289,38 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
     let ctx = app.context();
     use Action::*;
     let items: Vec<(String, String)> = if app.focus == Focus::Inspector {
-        vec![
-            ("↑↓".into(), "select".into()),
-            ("Enter".into(), "edit".into()),
-            ("d".into(), "describe".into()),
-            ("t".into(), "tag".into()),
-            ("e".into(), "export on/off".into()),
-            ("x".into(), "delete".into()),
-            ("Esc".into(), "back".into()),
-        ]
+        // What the keys do depends on what the cursor is on.
+        let pairs: &[(&str, &str)] = match app.inspector_item() {
+            Some(InspectorItem::Tags) => &[
+                ("↑↓", "select"),
+                ("Enter", "choose tags"),
+                ("x", "remove them"),
+                ("d", "describe"),
+                ("n", "name"),
+                ("Esc", "back"),
+            ],
+            Some(InspectorItem::Description) => &[
+                ("↑↓", "select"),
+                ("Enter", "edit the description"),
+                ("x", "remove it"),
+                ("t", "tag"),
+                ("n", "name"),
+                ("Esc", "back"),
+            ],
+            Some(InspectorItem::Note(_)) => {
+                &[("↑↓", "select"), ("Enter", "edit the note"), ("x", "delete"), ("Esc", "back")]
+            }
+            Some(InspectorItem::Signal(_)) | None => &[
+                ("↑↓", "select"),
+                ("Enter", "edit"),
+                ("d", "describe"),
+                ("t", "tag"),
+                ("e", "export on/off"),
+                ("x", "delete"),
+                ("Esc", "back"),
+            ],
+        };
+        pairs.iter().map(|(key, label)| (key.to_string(), label.to_string())).collect()
     } else if app.view == View::Compare && app.compare.detail.is_some() {
         vec![
             ("←→↑↓".into(), "bit".into()),
@@ -264,6 +332,37 @@ fn draw_status(frame: &mut Frame, app: &mut App, area: Rect) {
         ]
     } else {
         match app.view {
+            // On an interface: capture from it, or end the capture that is being recorded from it.
+            View::Capture if app.on_interfaces() => {
+                let recorded = app.interface_under_cursor().is_some_and(|i| app.recording_of(&i.name).is_some());
+                hints(
+                    app,
+                    ctx,
+                    &[
+                        (Activate, if recorded { "stop capturing it" } else { "capture from it" }),
+                        (FocusNext, "captures"),
+                        (Open, "open files"),
+                        (ViewPlayback, "playback"),
+                        (Help, "help"),
+                    ],
+                )
+            }
+            View::Capture => hints(
+                app,
+                ctx,
+                &[
+                    (Open, "open"),
+                    (Live, if app.live_slots().is_empty() { "capture live" } else { "stop capturing" }),
+                    (Activate, "show"),
+                    (FocusNext, "interfaces"),
+                    (CaptureToggle, "in/out"),
+                    (CaptureSettings, "settings"),
+                    (CaptureRemove, "remove"),
+                    (Help, "help"),
+                    (CaptureReload, "reload"),
+                    (CaptureExport, "write log"),
+                ],
+            ),
             // While something is being recorded: how to look back, catch up and stop.
             View::Playback if app.engine.has_live_source() => hints(
                 app,

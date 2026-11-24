@@ -2,14 +2,14 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                                      project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
  Capture: ● brake + ● idle ▾ Merged   filter: (none)                     sort: ID ┌ Inspector ─────────────────────────┐
 ┏ Messages (live state) · brake + idle ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│ 0x1A0 BrakeStatus                  │
-┃  Capture  ID       Name                Count     Hz DLC Data                   ┃│ tags: brake                        │
-┃  ● brake  0C9      ?                     301    100   8 0E D8 00 00 00 00 00 0C┃│ confidence: Likely  tx: ABS        │
-┃  ● idle   0C9      ?                     300    100   8 0C 70 12 00 00 00 00 0B┃│                                    │
-┃  ● brake  1A0      BrakeStatus           150   49.9   8 01 B4 00 95 00 FF 00 4C┃│ Changes when the pedal is pressed. │
-┃  ● idle   1A0      BrakeStatus           150   50.0   8 00 00 00 95 00 FF 00 88┃│ Byte 3 unknown.                    │
+┃  Capture  ID       Name                Count     Hz DLC Data                   ┃│   tags: brake                      │
+┃  ● brake  0C9      ?                     301    100   8 0E D8 00 00 00 00 00 0C┃│   description: Changes when the    │
+┃  ● idle   0C9      ?                     300    100   8 0C 70 12 00 00 00 00 0B┃│     pedal is pressed. Byte 3       │
+┃  ● brake  1A0      BrakeStatus           150   49.9   8 01 B4 00 95 00 FF 00 4C┃│     unknown.                       │
+┃  ● idle   1A0      BrakeStatus           150   50.0   8 00 00 00 95 00 FF 00 88┃│   confidence: Likely · tx: ABS     │
 ┃  ● brake  2F0      ?                      60   20.0   2 80 03                  ┃│                                    │
 ┃  ● brake  3E8      ?                      30   10.0   4 12 34 56 78            ┃│ ● brake                            │
 ┃  ● idle   3E8      ?                      30   10.0   4 12 34 56 78            ┃│   250 frames · 50.0 Hz · DLC 8     │

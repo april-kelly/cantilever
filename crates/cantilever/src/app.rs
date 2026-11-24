@@ -25,6 +25,7 @@ use cantilever_core::{Capture, analysis};
 use cantilever_socketcan::{ApplyError, CanHost, CanInterface};
 use ratatui::layout::Rect;
 
+use crate::capture_view::CaptureUi;
 use crate::config::Config;
 use crate::keymap::Keymap;
 use crate::live::{LiveJob, LiveSession};
@@ -51,6 +52,8 @@ pub fn load_project(path: &Path) -> Result<(Project, PathBuf), ProjectError> {
 /// The main views.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
+    /// The captures of the project and the CAN interfaces to record more from.
+    Capture,
     Playback,
     Compare,
     /// The signals of the selected message, plotted.
@@ -60,7 +63,8 @@ pub enum View {
 /// Which pane receives navigation keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
-    /// The main table (strip `n` in stacked mode).
+    /// The main table (strip `n` in stacked mode; in the Capture view the
+    /// capture table and the interface list, see [`crate::capture_view`]).
     Main(usize),
     Inspector,
 }
@@ -267,9 +271,12 @@ pub struct CompareUi {
 
 pub struct InspectorUi {
     pub visible: bool,
-    /// Selected signal when the Inspector has the focus.
+    /// Item under the cursor when the Inspector has the focus, as an index
+    /// into [`App::inspector_items`].
     pub cursor: usize,
     pub scroll: usize,
+    /// The message the cursor belongs to.
+    pub(crate) key: Option<MessageKey>,
 }
 
 /// Screen areas from the last draw, for mouse hit-testing and paging.
@@ -374,6 +381,7 @@ pub struct App {
     pub(crate) auto_sel: Option<MessageKey>,
     /// Rows marked for bulk tagging.
     pub marked: BTreeSet<MessageKey>,
+    pub capture_ui: CaptureUi,
     pub playback: PlaybackUi,
     pub compare: CompareUi,
     pub signals: SignalsUi,
@@ -440,6 +448,7 @@ impl App {
             sel_key: None,
             auto_sel: None,
             marked: BTreeSet::new(),
+            capture_ui: CaptureUi::default(),
             playback: PlaybackUi {
                 mode: DisplayMode::Single,
                 trace: false,
@@ -473,7 +482,7 @@ impl App {
                 detail: None,
             },
             signals: SignalsUi::default(),
-            inspector: InspectorUi { visible: false, cursor: 0, scroll: 0 },
+            inspector: InspectorUi { visible: false, cursor: 0, scroll: 0, key: None },
             popups: Vec::new(),
             pending_imports: VecDeque::new(),
             status: None,
@@ -687,6 +696,8 @@ impl App {
         let index = self.slots.len() - 1;
         self.spawn_load(index);
         self.dirty = true;
+        // In the Capture view the cursor goes to what was just added.
+        self.capture_ui.cursor = index;
         index
     }
 
@@ -752,6 +763,11 @@ impl App {
         if self.current >= self.slots.len() {
             self.current = self.slots.len().saturating_sub(1);
         }
+        // The cursor of the Capture view stays on the capture it was on, or on what took its place.
+        if slot < self.capture_ui.cursor {
+            self.capture_ui.cursor -= 1;
+        }
+        self.capture_ui.cursor = self.capture_ui.cursor.min(self.slots.len().saturating_sub(1));
         self.dirty = true;
         self.rebuild_engine();
     }
@@ -783,6 +799,7 @@ impl App {
         let was_current = self.current == slot;
         let was_selected = self.slots[slot].selected;
         let was_reference = self.compare.reference == Some(self.slots[slot].uid);
+        let cursor = self.capture_ui.cursor;
         self.remove_capture(slot);
         let n = parts.len();
         for (i, part) in parts.into_iter().enumerate() {
@@ -806,6 +823,9 @@ impl App {
         if was_current && n > 0 {
             self.current = slot;
         }
+        // The cursor of the Capture view: on the first of the parts if it was on
+        // the capture, and otherwise on the capture it was on.
+        self.capture_ui.cursor = if cursor > slot { cursor + n.saturating_sub(1) } else { cursor };
         self.dirty = true;
         self.rebuild_engine();
         n
@@ -1034,8 +1054,10 @@ impl App {
         let n = self.strips().len().max(1);
         self.playback.scroll.resize(n, 0);
         self.playback.traces.resize_with(n, || TraceView { follow: true, ..Default::default() });
+        // In the Capture view the focus is on a pane of its own, not on a strip.
         if let Focus::Main(i) = self.focus
             && i >= n
+            && self.view != View::Capture
         {
             self.focus = Focus::Main(0);
         }
@@ -1480,6 +1502,7 @@ impl App {
         self.poll_workers();
         self.poll_live();
         self.live_dialog_tick();
+        self.capture_view_tick();
         self.engine.tick(dt);
         if self.status.as_ref().is_some_and(|s| self.clock >= s.until) {
             self.status = None;

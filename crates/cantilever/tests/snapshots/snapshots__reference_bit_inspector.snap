@@ -2,13 +2,13 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                  project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                      project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                sort: ID ┌ Inspector ───────────────────┐
 ┌ Messages (live state) · brake ───────────────────────────────────┐│ 0x2F0 (unnamed)              │
-│  ID       Name           Count     Hz DLC Data                   ││                              │
-│  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C││ ● brake                      │
-│  1A0      BrakeStatus      150   49.9   8 01 B4 00 95 00 FF 00 4C││   100 frames · 20.0 Hz       │
-│  2F0      ?                 60   20.0   2 80 03                  ││   DLC 2                      │
+│  ID       Name           Count     Hz DLC Data                   ││   tags: (none)               │
+│  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C││   description: (none)        │
+│  1A0      BrakeStatus      150   49.9   8 01 B4 00 95 00 FF 00 4C││                              │
+│  2F0      ?                 60   20.0   2 80 03                  ││ ● brake                      │
 │┏ Bits · 0x2F0 · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│
 │┃        7 6 5 4 3 2 1 0   No suggestions                                                        ┃│
 │┃  0 80  1 0 0 0 0 0 0 0                                                                         ┃│

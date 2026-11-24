@@ -45,8 +45,9 @@ macro_rules! actions {
 
 actions! {
     Quit => "quit", "Quit (asks if there are unsaved changes)";
-    Help => "help", "Show all key bindings";
+    Help => "help", "Show the keys and commands, by subject and to search";
     Save => "save", "Save the project";
+    ViewCapture => "view-capture", "Switch to the Capture view";
     ViewPlayback => "view-playback", "Switch to the Playback view";
     ViewCompare => "view-compare", "Switch to the Compare view";
     ViewSignals => "view-signals", "Switch to the Signals view";
@@ -59,6 +60,15 @@ actions! {
     Command => "command", "Open the command line";
     ToggleInspector => "toggle-inspector", "Show or hide the Inspector";
     CaptureSelector => "captures", "Choose and manage captures";
+    CaptureToggle => "capture-toggle", "Take the capture in or out of Stacked and Merged";
+    CaptureSettings => "capture-settings", "Label, colour, time offset and bitrate of the capture";
+    CaptureReload => "capture-reload", "Read the capture from its file again";
+    CaptureRelocate => "capture-relocate", "Point the capture at a file that has moved";
+    CaptureSplit => "capture-split", "Split the capture into one per interface";
+    CaptureInfo => "capture-info", "Show its malformed lines, or why it did not load";
+    CaptureExport => "capture-export", "Write the capture to a candump log";
+    CaptureRemove => "capture-remove", "Remove the capture from the project";
+    ToggleTimeAlign => "time-align", "Start all captures at 0, or keep their real start times";
     Undo => "undo", "Undo the last annotation edit";
     Redo => "redo", "Redo";
     Cancel => "cancel", "Clear marks and messages";
@@ -144,10 +154,33 @@ actions! {
     ColumnRight => "column-right", "Next capture column";
 }
 
+impl Action {
+    /// Whether the action is done to a message (or lays messages out), and
+    /// so has nothing to work on in the Capture view, which shows none.
+    pub fn needs_message(self) -> bool {
+        use Action::*;
+        matches!(
+            self,
+            Tag | Rename
+                | Describe
+                | SignalEditor
+                | BitInspector
+                | SetTransmitter
+                | ToggleMark
+                | ApplyToPgn
+                | ToggleJ1939
+                | GroupByPgn
+                | Filter
+                | ToggleInspector
+        )
+    }
+}
+
 /// Where a binding applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Context {
     Global,
+    Capture,
     Playback,
     Compare,
     Signals,
@@ -157,6 +190,7 @@ impl Context {
     pub fn name(self) -> &'static str {
         match self {
             Context::Global => "global",
+            Context::Capture => "capture",
             Context::Playback => "playback",
             Context::Compare => "compare",
             Context::Signals => "signals",
@@ -166,6 +200,7 @@ impl Context {
     pub fn from_name(s: &str) -> Option<Context> {
         match s {
             "global" => Some(Context::Global),
+            "capture" => Some(Context::Capture),
             "playback" => Some(Context::Playback),
             "compare" => Some(Context::Compare),
             "signals" => Some(Context::Signals),
@@ -310,6 +345,7 @@ const DEFAULTS: &[(Context, &str, Action)] = {
         (Global, "q", Quit),
         (Global, "?", Help),
         (Global, "ctrl-s", Save),
+        (Global, "0", ViewCapture),
         (Global, "1", ViewPlayback),
         (Global, "2", ViewCompare),
         (Global, "3", ViewSignals),
@@ -343,7 +379,22 @@ const DEFAULTS: &[(Context, &str, Action)] = {
         (Global, "J", ToggleJ1939),
         (Global, "G", GroupByPgn),
         (Global, "space", TogglePlay),
-        (Playback, "0", Stop),
+        // Capture: the keys of the capture list (C), on the capture under the cursor.
+        (Capture, "space", CaptureToggle),
+        (Capture, "c", CycleMode),
+        (Capture, "e", CaptureSettings),
+        (Capture, "r", CaptureReload),
+        (Capture, "R", CaptureRelocate),
+        (Capture, "s", CaptureSplit),
+        (Capture, "*", SetReference),
+        (Capture, "i", CaptureInfo),
+        (Capture, "w", CaptureExport),
+        (Capture, "d", CaptureRemove),
+        (Capture, "delete", CaptureRemove),
+        (Capture, "t", ToggleTimeAlign),
+        (Capture, "home", Top),
+        (Capture, "end", Bottom),
+        (Playback, "backspace", Stop),
         (Playback, "]", SpeedUp),
         (Playback, "[", SpeedDown),
         (Playback, "=", SpeedReset),
@@ -426,7 +477,7 @@ const DEFAULTS: &[(Context, &str, Action)] = {
         (Signals, ".", StepFwd),
         (Signals, "<", StepKeyBack),
         (Signals, ">", StepKeyFwd),
-        (Signals, "0", Stop),
+        (Signals, "backspace", Stop),
         (Signals, "}", NextCapture),
         (Signals, "{", PrevCapture),
     ]
@@ -457,7 +508,7 @@ impl Keymap {
         let mut keymap = Keymap::default();
         for (ctx, key, action) in overrides {
             let context = Context::from_name(ctx).ok_or_else(|| {
-                format!("unknown key context `{ctx}` (expected global, playback, compare or signals)")
+                format!("unknown key context `{ctx}` (expected global, capture, playback, compare or signals)")
             })?;
             let chord = Chord::parse(key)?;
             if action == "none" {
@@ -487,30 +538,6 @@ impl Keymap {
     /// The first key bound to `action` in `context` or globally, for hints.
     pub fn hint(&self, context: Context, action: Action) -> Option<String> {
         self.keys_for(context, action).first().or(self.keys_for(Context::Global, action).first()).map(|k| k.to_string())
-    }
-
-    /// All bindings of a context as `(keys, action)`, in action order.
-    pub fn bindings(&self, context: Context) -> Vec<(String, Action)> {
-        self.listed(context, context)
-    }
-
-    /// The global bindings that work in `context`: those whose key the
-    /// context does not use for something of its own.
-    pub fn global_bindings(&self, context: Context) -> Vec<(String, Action)> {
-        self.listed(context, Context::Global)
-    }
-
-    /// Bindings of `of`, leaving out keys that `shadow` binds itself (a
-    /// context never shadows its own keys).
-    fn listed(&self, shadow: Context, of: Context) -> Vec<(String, Action)> {
-        Action::ALL
-            .iter()
-            .filter_map(|&a| {
-                let mut keys = self.keys_for(of, a);
-                keys.retain(|k| shadow == of || !self.map.contains_key(&(shadow, *k)));
-                (!keys.is_empty()).then(|| (keys.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(" "), a))
-            })
-            .collect()
     }
 }
 
@@ -575,16 +602,22 @@ mod tests {
         assert_eq!(km.lookup(Context::Playback, key("l")), Some(Action::ToggleLoop));
         assert_eq!(km.hint(Context::Playback, Action::TogglePlay).as_deref(), Some("Space"));
         assert_eq!(km.hint(Context::Playback, Action::SeekBackBig).as_deref(), Some("Shift-←"));
-        // What a view shadows is not listed among the keys that work everywhere.
-        let global = |ctx: Context| -> Vec<Action> { km.global_bindings(ctx).into_iter().map(|(_, a)| a).collect() };
-        assert!(global(Context::Playback).contains(&Action::Open) && global(Context::Playback).contains(&Action::Tag));
-        assert!(!global(Context::Signals).contains(&Action::Open) && !global(Context::Signals).contains(&Action::Tag));
-        assert!(global(Context::Signals).contains(&Action::Undo) && global(Context::Signals).contains(&Action::Help));
-        assert_eq!(km.bindings(Context::Global).len(), global(Context::Compare).len(), "Compare shadows no global key");
-        // A view's own list has all of its keys, also those that mean something else elsewhere.
-        let own = km.bindings(Context::Signals);
-        assert!(own.iter().any(|(k, a)| *a == Action::SignalDown && k == "J Shift-↓"), "{own:?}");
-        assert!(own.iter().any(|(k, a)| *a == Action::SignalType && k == "t"), "{own:?}");
+        // A key a view uses for something of its own no longer does there what it does everywhere.
+        let works = |ctx: Context, action: Action| {
+            km.keys_for(Context::Global, action).iter().any(|k| km.lookup(ctx, *k) == Some(action))
+        };
+        assert!(works(Context::Playback, Action::Open) && works(Context::Playback, Action::Tag));
+        assert!(!works(Context::Signals, Action::Open) && !works(Context::Signals, Action::Tag));
+        assert!(works(Context::Signals, Action::Undo) && works(Context::Signals, Action::Help));
+        let everywhere: Vec<Action> =
+            Action::ALL.iter().copied().filter(|a| !km.keys_for(Context::Global, *a).is_empty()).collect();
+        assert!(everywhere.iter().all(|a| works(Context::Compare, *a)), "Compare shadows no global key");
+        // The keys of an action in a view come in a stable order, also those that mean something else elsewhere.
+        let keys = |ctx: Context, action: Action| -> String {
+            km.keys_for(ctx, action).iter().map(|k| k.to_string()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(keys(Context::Signals, Action::SignalDown), "J Shift-↓");
+        assert_eq!(keys(Context::Signals, Action::SignalType), "t");
         // The Signals view reuses letters that mean something else elsewhere.
         assert_eq!(km.lookup(Context::Signals, key("o")), Some(Action::SignalOrder));
         assert_eq!(km.lookup(Context::Playback, key("o")), Some(Action::Open));
@@ -594,7 +627,21 @@ mod tests {
         assert_eq!(km.lookup(Context::Signals, key("u")), Some(Action::Undo), "undo stays one key away");
         assert_eq!(km.lookup(Context::Signals, key("space")), Some(Action::TogglePlay));
         assert_eq!(km.lookup(Context::Compare, key("3")), Some(Action::ViewSignals));
-        assert!(km.bindings(Context::Playback).iter().any(|(k, a)| *a == Action::StepFwd && k == "."));
+        assert_eq!(keys(Context::Playback, Action::StepFwd), ".");
+        // 0 is the Capture view from everywhere, so stopping has a key of its own.
+        for ctx in [Context::Capture, Context::Playback, Context::Compare, Context::Signals] {
+            assert_eq!(km.lookup(ctx, key("0")), Some(Action::ViewCapture), "{ctx:?}");
+        }
+        assert_eq!(km.lookup(Context::Playback, key("backspace")), Some(Action::Stop));
+        assert_eq!(km.lookup(Context::Signals, key("backspace")), Some(Action::Stop));
+        // The Capture view has the keys of the capture list, and Space is one of them there.
+        assert_eq!(km.lookup(Context::Capture, key("space")), Some(Action::CaptureToggle));
+        assert_eq!(km.lookup(Context::Capture, key("d")), Some(Action::CaptureRemove));
+        assert_eq!(km.lookup(Context::Capture, key("del")), Some(Action::CaptureRemove));
+        assert_eq!(km.lookup(Context::Capture, key("L")), Some(Action::Live));
+        assert_eq!(km.lookup(Context::Capture, key("o")), Some(Action::Open));
+        assert_eq!(km.lookup(Context::Capture, key("c")), km.lookup(Context::Playback, key("c")));
+        assert_eq!(Context::from_name("capture"), Some(Context::Capture));
     }
 
     #[test]

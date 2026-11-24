@@ -158,11 +158,21 @@ fn the_view_shows_the_selected_message() {
     h.keys("2");
     assert!(h.app.compare.detail.is_some(), "the diff is still open behind it");
 
-    // Help and hints know the view.
+    // Help and hints know the view: the help opens on its tab.
     h.keys("esc 3 ?");
+    let Some(cantilever::popup::Popup::Help(help)) = h.app.popups.last() else { panic!("no help") };
+    let tab = &help.tabs[help.tab];
+    assert_eq!(tab.title, "Signals");
+    let said: Vec<(&str, &str)> =
+        tab.sections.iter().flat_map(|s| &s.entries).map(|e| (e.keys.as_str(), e.text.as_str())).collect();
+    assert!(said.contains(&("t", "Next type: uint, int, float, bit")), "{said:#?}");
+    assert!(said.contains(&("f", "A float's exponent one bit wider (below 32 bits)")), "{said:#?}");
+    assert!(
+        said.contains(&("Backspace", "Stop and rewind"))
+            && said.contains(&("J Shift-↓", "Move the signal one byte later"))
+    );
     let s = h.screen();
-    assert!(s.contains("Signals view") && s.contains("Next type: uint, int, float, bit"), "{s}");
-    assert!(s.contains("A float's exponent one bit wider"), "{s}");
+    assert!(s.contains("Position and width") && s.contains("Next graph: line, histogram, waterfall"), "{s}");
     h.keys("esc");
     // Tab has no other pane to go to, and i no Inspector to show.
     h.keys("tab i");
@@ -551,7 +561,7 @@ fn graphs_follow_the_playhead_and_zoom() {
     assert_eq!(h.app.engine.playhead_us(), 1_000_000);
     h.keys("left .");
     assert!(h.app.engine.playhead_us() > 0);
-    h.keys("0 >");
+    h.keys("backspace >");
     let first = h.app.engine.playhead_us();
     assert!(first > 0 && first < 40_000, "the first frame of this message: {first}");
     h.keys("space");
@@ -628,11 +638,12 @@ fn graphs_follow_the_playhead_and_zoom() {
     let bar = h.app.layout.scrubber;
     mouse(&mut h, MouseEventKind::Down(MouseButton::Left), bar.x + bar.width - 1, bar.y);
     assert_eq!(h.app.engine.playhead_us(), duration);
-    let (tab, _) = h.app.layout.tabs[0];
-    mouse(&mut h, MouseEventKind::Down(MouseButton::Left), tab.x + 1, tab.y);
+    let tab = |h: &Harness, view: View| h.app.layout.tabs.iter().find(|(_, v)| *v == view).expect("a tab").0;
+    let playback = tab(&h, View::Playback);
+    mouse(&mut h, MouseEventKind::Down(MouseButton::Left), playback.x + 1, playback.y);
     assert_eq!(h.app.view, View::Playback);
     h.screen();
-    let (tab, _) = h.app.layout.tabs[2];
+    let tab = tab(&h, View::Signals);
     mouse(&mut h, MouseEventKind::Down(MouseButton::Left), tab.x + 1, tab.y);
     assert_eq!(h.app.view, View::Signals);
 }

@@ -6,14 +6,14 @@ learn, and export the result as a DBC file that cantools, SavvyCAN, CANdb++ or
 python-can can load.
 
 ```
- cantilever  1 Playback   2 Compare   3 Signals                                      project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                      project: untitled*
  Capture: ● brake ▾ Single   filter: (none)                sort: ID ┌ Inspector ───────────────────┐
 ┏ Messages (live state) · brake ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│ 0x1A0 BrakeStatus            │
-┃  ID       Name           Count     Hz DLC Data                   ┃│ tags: brake                  │
-┃  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C┃│ confidence: Likely  tx: ABS  │
-┃  1A0      BrakeStatus      150   49.9   8 01 B4 00 95 00 FF 00 4C┃│                              │
-┃  2F0      ?                 60   20.0   2 80 03                  ┃│ Changes when the pedal is    │
-┃  3E8      ?                 30   10.0   4 12 34 56 78            ┃│ pressed. Byte 3 unknown.     │
+┃  ID       Name           Count     Hz DLC Data                   ┃│   tags: brake                │
+┃  0C9      ?                301    100   8 0E D8 00 00 00 00 00 0C┃│   description: Changes when  │
+┃  1A0      BrakeStatus      150   49.9   8 01 B4 00 95 00 FF 00 4C┃│     the pedal is pressed.    │
+┃  2F0      ?                 60   20.0   2 80 03                  ┃│     Byte 3 unknown.          │
+┃  3E8      ?                 30   10.0   4 12 34 56 78            ┃│   confidence: Likely         │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ Signals (2)                  │
 ┌ Transport ───────────────────────────────────────────────────────┐│   PedalPos 8|8@1+            │
 │ ⏸ PAUSED  x1    00:03.000 / 00:04.998  ━━━━━━━━━━━━━━●────────── ││     = 90 %                   │
@@ -109,6 +109,10 @@ it). A controller that went bus-off is restarted. With no CAN interface
 present the dialog says so and keeps looking, so an adapter plugged in now
 appears by itself; `Ctrl-r` looks again at once.
 
+The Capture view (`0`) lists the same interfaces, as they are set, under the
+captures of the project, and keeps the list up to date. `Tab` goes to it, and
+`Enter` on an interface opens this dialog for that interface.
+
 **Root.** Reading an interface takes no privileges; setting one up does. The
 commands are first tried as you, which is enough for root and for a user who
 may administer the network. Where that is refused they are run through
@@ -166,8 +170,10 @@ so far, also next to captures opened from files.
 
 `L` again asks whether to stop, and `:live stop` stops without asking (that
 is the way in the Signals view, where `L` moves a signal). `:live can1` opens
-the dialog for a second capture, from another interface. Quitting and opening
-another project stop what is running first.
+the dialog for a second capture, from another interface; in the Capture view,
+`Enter` on an interface that is being recorded asks whether to stop that
+capture, and no other. Quitting and opening another project stop what is
+running first.
 
 When things go wrong: an interface that goes down is waited for, one that is
 unplugged ends the capture and keeps what was heard. Frames that arrived
@@ -189,7 +195,57 @@ controller acknowledges frames is the *Listen only* setting). Error frames
 are recorded. A capture is held in memory while it is open, about 40 bytes
 per frame, which is some 290 MB for an hour at 2000 frames a second.
 
-## The three views
+## The views
+
+**Capture** (`0`) is where captures come from and are looked after:
+
+```
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                      project: untitled*
+ Capture: ● brake ▾ Single   timeline: every capture starts at 0                         3 captures
+┏ Captures · 3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃  #     Capture     State        Frames  IDs Length      Bitrate       Offset     File            ┃
+┃  1 [x] ● brake *   on display     1202    6 00:04.998   —                        brake.log       ┃
+┃  2 [x] ● idle      ready          1125    6 00:04.997   —                        idle.log        ┃
+┃  3 [x] ● mixed     ready            11    6 00:00.120   500 kbit/s    -1.250 s   mixed.log       ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌ mixed ───────────────────────────────────────────────────────────────────────────────────────────┐
+│ File      logs/mixed.log · 559 B                                                                 │
+│ Recorded  2023-11-14 22:30:00 UTC                                                                │
+│ Frames    11 in 00:00.120 · 8 data, 2 remote, 1 error · 6 IDs · 91.7 frames/s                    │
+│ Bus       can0, can1 · 500 kbit/s · load 1.7 %                                                   │
+│ Timeline  starts at 00:00.000 (offset -1.250 s) · takes part in Stacked and Merged               │
+│ Notes     3 malformed lines (i lists them) · s splits it by interface                            │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ CAN interfaces ──────────────────────────────────────────────────────────────────────────────────┐
+│  can0   gs_usb · down · 250 kbit/s · sample point 0.875 · listen-only                            │
+│  vcan0  vcan · up · nothing to set                                                               │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+The table has the captures of the project by the numbers `:` commands take:
+which one the other views show, which take part in Stacked and Merged
+(`[x]`), which is the reference of Compare (`*`), and which are being
+recorded or failed to load. Under it is all there is to say about the capture
+under the cursor, and under that the CAN interfaces of the machine as they
+are set at this moment. `Tab` moves between the captures and the interfaces.
+
+| Key | Action |
+| --- | --- |
+| `o`, `L` | open files; capture live, or stop capturing |
+| `Enter` | show the capture in Playback; on an interface, capture from it (or stop the capture that is recorded from it) |
+| `Space` | take the capture in or out of Stacked and Merged |
+| `c`, `t` | display mode: Single, Stacked, Merged; timeline: every capture starts at 0, or real start times |
+| `e` | label, colour, time offset and bitrate |
+| `*` | make it the reference of Compare |
+| `r` `R` | read it from its file again; point it at a file that has moved |
+| `s` | split it into one capture per interface |
+| `i` | its malformed lines, or why it did not load |
+| `w` | write it to a candump log |
+| `d` | remove it from the project (a capture that is being recorded is stopped first) |
+
+These are the keys of the capture list (`C`), which does the same from any
+view in a dialog. Keys that work on a message (`n`, `S`, `B`, `/`…) have
+nothing to work on here and say so.
 
 **Playback** (`1`) replays the captures against one clock. The Monitor shows
 one row per ID with the payload at the playhead, bytes that just changed
@@ -209,27 +265,46 @@ one lane per signal, and reshapes signals with single keys; see
 [Trying out signals](#trying-out-signals).
 
 The Inspector shows what is known about the selected message in Playback and
-Compare. It is hidden until asked for: `i` pins it to the right of the view
-(and hides it again), and `Enter` on a message in Playback opens it for as
-long as it has the focus (`Esc` or `Tab` leaves).
+Compare: its tags and its description (both are there, saying `(none)`, before
+anything is known), figures per capture, its signals and its notes. It is
+hidden until asked for: `i` pins it to the right of the view (and hides it
+again), and `Enter` on a message in Playback opens it for as long as it has
+the focus (`Esc` or `Tab` leaves). There `↑` `↓` move over the tags, the
+description, the signals and the notes, and what the cursor is on is edited
+with `Enter` (tags are chosen, the description is written, a signal or a note
+is edited) and removed with `x`: a signal or a note is deleted, the
+description cleared, the tags taken off the message. The cursor starts on the
+first signal when the message has signals; the tags and the description are
+above it. The bottom line says what the keys do where the cursor is.
 
 The capture on display is named in every view: in the line under the tabs in
-Playback and Signals (`Capture: ● brake`), per column group in Compare, and
-with `LIVE` beside it while it is being recorded.
+Capture, Playback and Signals (`Capture: ● brake`), per column group in
+Compare, and with `LIVE` beside it while it is being recorded.
 
 ### Keys
 
-`?` lists every binding for the current view. The most used ones:
+`?` opens the help: every key and every command, in tabs by subject (General,
+Capture, Playback, Annotate, Compare, Signals, Filter, Commands), each with
+what belongs together under a heading. It opens on the tab of the view it is
+asked for in, and shows the keys as they are bound, also where the config file
+changed them. `←` `→` turn the tabs. `/` searches all of them at once: for
+words (`bookmark`, `byte order`), or for a key by its name (`G`, `ctrl-s`,
+`space`) to see what that key does in each view; `Enter` keeps what was found
+to scroll through, `Esc` goes back to the tabs. `:help <words>` opens the help
+on a search.
+
+The most used keys:
 
 | Key | Action |
 | --- | --- |
+| `0` `1` `2` `3` | the Capture, Playback, Compare and Signals views |
 | `Space` | play / pause |
 | `[` `]` `=` | slower, faster, back to 1x (0.01x … 100x, max) |
 | `←` `→`, `Shift-←` `Shift-→` | seek 1 s, 10 s |
 | `Home` `End`, `g` | start, end, go to a time (`1:23.456`, `+5s`) |
 | `,` `.` | step one frame back / forward |
 | `<` `>` | previous / next frame of the selected ID |
-| `0` | stop and rewind; `l` toggles looping |
+| `Backspace` | stop and rewind; `l` toggles looping |
 | `v`, `f` | Monitor ↔ Trace; follow the playhead again |
 | `s` `r` `x` `b` | sort column, reverse, hide static IDs, binary payloads |
 | `c`, `C`, `{` `}` | display mode, capture selector, previous / next capture |
@@ -245,7 +320,6 @@ with `LIVE` beside it while it is being recorded.
 | `Ctrl-s`, `E`, `o` | save the project, export DBC, open files (logs, a project, DBC files to import) |
 | `J` `G` `P` | J1939 columns, group by PGN, apply annotations to the whole PGN |
 | `R` `F` `p` `y` (Compare) | set reference, cycle preset, jump to Playback, copy CSV |
-| `3` | the Signals view for the selected message (its keys are listed below) |
 | `q` | quit (asks when there are unsaved changes) |
 
 The mouse works too: click to select, wheel to scroll, click or drag the
@@ -263,7 +337,8 @@ timeline.
 `graph line|histogram|waterfall|auto`, `protocol raw|j1939`,
 `compare-by id|pgn`, `names <file.csv>`, `apply-names [all]`, `j1939-nodes`,
 `claims`, `tp on|off`, `errors`, `set <option> <value>`, `undo`, `redo`,
-`help`. Captures are named by their number or label.
+`help [words]`. Captures are named by their number (the Capture view shows
+it) or label.
 
 `:open` and the open dialog take several files separated by spaces. A file
 ending in `.toml` is opened as the project, replacing the session (you are
@@ -297,10 +372,16 @@ prefixed with `0x`. `:filter save <name>` keeps a filter in the project.
 Everything is optional and can be partial: a tag alone is a valid annotation.
 
 * **Tags** (`t`): fuzzy picker; `Space` toggles, typing a new name and `Enter`
-  creates it. `:tags` renames, recolours, merges and deletes.
+  creates it. `Del` deletes the tag under the cursor from the project, with
+  every use of it (it says how many and asks first; `u` brings it back). To
+  take tags off one message only, untick them, or press `x` on the tags in
+  the Inspector. `:tags` renames, recolours, merges and deletes. The Monitor
+  shows the tags of each message in a column as wide as they need, where the
+  screen has the room.
 * **Name** (`n`) and **description** (`d`, multi-line; `Ctrl-s` saves). Each
   message and signal has a confidence: Unknown, Guess, Likely or Confirmed
-  (`Alt-1`…`Alt-4` in the description editor).
+  (`Alt-1`…`Alt-4` in the description editor). The Inspector shows the
+  description in full, and `Enter` on it there edits it.
 * **Bit inspector** (`B`): the payload as a byte × bit grid with the live
   value, how often each bit flips, and defined signals overlaid. Select bits
   (`v`) or bytes (`V`), then `d` attaches a free-text note or `S` opens the
@@ -324,7 +405,7 @@ trying: every change is one key, redraws the graph at once and is one undo
 step.
 
 ```
- cantilever  1 Playback   2 Compare   3 Signals                                  project: untitled*
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                      project: untitled*
  Capture: ● brake ▾ 1 of 2 with this message ({ } switch)
 ┌ 0x1A0 BrakeStatus · 8 bytes · payload at 00:03.000 · 250 frames · 50.0 Hz ───────────────────────┐
 │ byte  0  01    1  B4    2  00    3  95    4  00    5  FF    6  00    7  4C                       │
@@ -529,7 +610,7 @@ rate = 0.15
 dlc = 0.10
 bits = 0.25
 
-[keys.playback]              # contexts: global, playback, compare, signals
+[keys.playback]              # contexts: global, capture, playback, compare, signals
 p = "play-pause"
 [keys.global]
 q = "none"                   # unbind

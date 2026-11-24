@@ -2,7 +2,7 @@
 source: crates/cantilever/tests/snapshots.rs
 expression: h.screen()
 ---
- cantilever  1 Playback   2 Compare   3 Signals                                             project: untitled
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                 project: untitled
  Capture: (none)   filter: (none)                                                                    sort: ID
 ┏ Messages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃                                                                                                            ┃
@@ -10,9 +10,9 @@ expression: h.screen()
 ┃                                                                                                            ┃
 ┃  o  open a candump log (also .gz / .zst), a project or a .dbc                                              ┃
 ┃  L  capture┏ Live capture ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓            ┃
-┃  :project <┃ Interface          can0  can1  vcan0                                             ┃            ┃
-┃  ?  all key┏ sudo ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓            ┃
-┃            ┃ Setting up can0 takes root. Once sudo knows it is you, it runs:                  ┃            ┃
+┃  0  the Cap┃ Interface          can0  can1  vcan0                                             ┃            ┃
+┃  :project <┏ sudo ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓            ┃
+┃  ?  all key┃ Setting up can0 takes root. Once sudo knows it is you, it runs:                  ┃            ┃
 ┃            ┃   ip link set can0 type can bitrate 500000 sample-point 0.875 listen-only off    ┃            ┃
 ┃            ┃   ip link set can0 up                                                            ┃            ┃
 ┃            ┃                                                                                  ┃            ┃

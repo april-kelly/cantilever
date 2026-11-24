@@ -76,6 +76,9 @@ fn inspector_focused() {
     let mut h = annotated(120, 30);
     h.keys("enter down");
     assert_snapshot!("inspector_focused", h.screen());
+    // The fields of the message itself are above its signals: here the description.
+    h.keys("up up");
+    assert_snapshot!("inspector_description", h.screen());
 }
 
 #[test]
@@ -111,7 +114,11 @@ fn dialogs() {
     assert_snapshot!("export_dialog", h.screen());
     h.keys("esc ?");
     assert_snapshot!("help", h.screen());
-    h.keys("esc :").text("offset 2 -1.25s");
+    h.keys("left");
+    assert_snapshot!("help_capture_tab", h.screen());
+    h.keys("/").text("tag");
+    assert_snapshot!("help_search", h.screen());
+    h.keys("esc esc :").text("offset 2 -1.25s");
     assert_snapshot!("command_line", h.screen());
     h.keys("esc /").text("tag:brake rate>");
     assert_snapshot!("filter_editing_with_error", h.screen());
@@ -193,6 +200,20 @@ fn reference_size_100x30() {
     assert_snapshot!("reference_bit_inspector", h.screen());
 }
 
+#[test]
+fn capture_view() {
+    let mut h = Harness::with(120, 30, &["brake.log", "idle.log", "mixed.log"]);
+    h.command("bitrate 3 500k");
+    h.command("offset 3 -1.25s");
+    h.keys("0 down down");
+    h.app.status = None;
+    assert_snapshot!("capture_view", h.screen());
+    // Nothing open, at the reference size.
+    let mut h = Harness::new(100, 30);
+    h.keys("0");
+    assert_snapshot!("capture_view_empty", h.screen());
+}
+
 /// What a session looks like before anything is asked for: the table has the whole width.
 #[test]
 fn playback_without_the_inspector() {
@@ -243,4 +264,7 @@ fn live_capture() {
     assert_snapshot!("live_signals", h.screen());
     h.keys("2");
     assert_snapshot!("live_compare", h.screen());
+    // And where captures are looked after: the recording among them, and the interface it is read from.
+    h.keys("0 tab");
+    assert_snapshot!("live_capture_view", h.screen());
 }

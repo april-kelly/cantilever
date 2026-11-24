@@ -1,0 +1,38 @@
+---
+source: crates/cantilever/tests/snapshots.rs
+expression: h.screen()
+---
+ cantilever  0 Capture   1 Playback   2 Compare   3 Signals                                          project: untitled*
+ C┏ Help ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓─┐
+┌ ┃  General  Capture  Playback  Annotate  Compare  Signals  Filter  Commands                                        ┃ │
+│ ┃ / tag                                       14 lines                                                             ┃ │
+│ ┃                                                                                                                  ┃ │
+│ ┃ Annotate · The selected message                                                                                  ┃ │
+│ ┃ t           Tag the selected message(s)                                                                          ┃ │
+│ ┃ V           Mark rows for bulk tagging                                                                           ┃ │
+│ ┃                                                                                                                  ┃ │
+│ ┃ Annotate · Inspector                                                                                             ┃ │
+│ ┃ ↑ ↓         The tags and the description of the message, its signals, its notes                                  ┃ │
+│ ┃ Enter       Edit what the cursor is on: choose tags, write the description, edit the signal or note              ┃ │
+│ ┃ t           The tags of the message, or of the signal under the cursor                                           ┃ │
+│ ┃ x / Del     Delete the signal or note; remove the description, or the tags from the message                      ┃ │
+│ ┃                                                                                                                  ┃ │
+│ ┃ Annotate · Choosing tags                                                                                         ┃ │
+│ ┃ type        Search the tags, or name a new one                                                                   ┃ │
+│ ┃ Space       Tick or untick the tag under the cursor                                                              ┃ │
+│ ┃ Enter       Apply: the ticked tags are on the message, the others are not                                        ┃ │
+│ ┃ Del         Delete the tag from the project, wherever it is used                                                 ┃ │
+│ ┃ :tags       All tags: rename, merge, recolour, describe and delete them                                          ┃ │
+│ ┃                                                                                                                  ┃ │
+│ ┃ Filter · What is known                                                                                           ┃ │
+│ ┃ tag:brake   Messages that carry the tag                                                                          ┃ │
+│ ┃                                                                                                                  ┃ │
+│ ┃ Commands · Annotations                                                                                           ┃ │
+│ ┃ :tag <tag>  Toggle a tag on the selected message(s)                                                              ┃ │
+│ ┃ :tags       Manage tags: rename, merge, recolour, describe, delete                                               ┃ │
+│ ┃                                                                                                                  ┃ │
+└─┃                                                                                                                  ┃ │
+┌ ┃                                                                                                                  ┃ │
+│ ┃ type to search · ↑↓ scroll · Enter keep what was found · Esc back to the tabs                                    ┃ │
+└─┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛─┘
+ Space play/pause  ] faster  → seek  . step  v trace  t tag  n name  d describe  B bits  / filter  ? help
